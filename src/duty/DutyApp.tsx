@@ -19,8 +19,8 @@ import {
   type ArmedWatch,
   type LiveIncident,
 } from './live'
-import { monitorFootage } from './footage'
-import { EventGlyph, GuardIcon, RealMap } from './RealMap'
+import { monitorFootage, placeFeeds } from './footage'
+import { EventGlyph, RealMap } from './RealMap'
 
 export function DutyApp() {
   const [armed, setArmed] = useState<ArmedWatch[]>(() => {
@@ -36,6 +36,7 @@ export function DutyApp() {
   const [panel, setPanel] = useState<null | 'campus' | 'threshold'>(null)
   const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
+  const [feedId, setFeedId] = useState<string | null>(null)
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -60,6 +61,18 @@ export function DutyApp() {
   }, [incidents])
   const frameOf = (id: string) => frames.find((frame) => frame.cameraId === id)
   const latest = frames[0]
+
+  const openFeed = (cameraId: string) => {
+    setSelectedCam(cameraId)
+    const incident = incidents.find((item) => item.cameraId === cameraId)
+    if (incident) {
+      setFeedId(null)
+      setMonitor(incident)
+      return
+    }
+    setMonitor(null)
+    setFeedId(cameraId)
+  }
 
   const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
     setSelectedCam(cameraId)
@@ -165,7 +178,7 @@ export function DutyApp() {
             onPick={setSelectedCam}
             onOpen={setMonitor}
           />
-          {monitor ? null : (
+          {monitor || feedId ? null : (
             <div className="ticker">
               最新帧 {latest ? new Date(latest.at).toLocaleTimeString('zh-CN', { hour12: false }) : ''} · 第 {seq} 帧
               {incidents.length
@@ -174,6 +187,9 @@ export function DutyApp() {
             </div>
           )}
           {monitor ? <Monitor incident={monitor} onClose={() => setMonitor(null)} /> : null}
+          {!monitor && feedId ? (
+            <CameraFeed cameraId={feedId} onClose={() => setFeedId(null)} />
+          ) : null}
         </section>
       </div>
 
@@ -185,24 +201,13 @@ export function DutyApp() {
               key={camera.id}
               type="button"
               className={`thumb ${selectedCam === camera.id ? 'on' : ''} ${hit ? 'alert' : ''}`}
-              onClick={() => setSelectedCam(camera.id)}
+              aria-label={`打开${camera.name}监控画面`}
+              onClick={() => openFeed(camera.id)}
             >
               <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
+                <img src={placeFeeds[camera.placeId].src} alt="" />
                 <i className="scan" />
                 <b>#{seq}</b>
-                {hit?.kind === 'fire' ? <span className="feed-mark flame-mark" /> : null}
-                {hit?.kind === 'crush' ? (
-                  <span className="feed-crowd">
-                    <Person />
-                    <Person />
-                    <Person />
-                  </span>
-                ) : null}
-                {hit?.kind === 'guard' ? (
-                  <span className="feed-guard">
-                    <GuardIcon className="guard-icon" />
-                  </span>
-                ) : null}
               </div>
               <em>
                 {camera.name}
@@ -338,6 +343,24 @@ function ThresholdDialog({
   )
 }
 
+function CameraFeed({ cameraId, onClose }: { cameraId: string; onClose: () => void }) {
+  const camera = campusCameras.find((item) => item.id === cameraId)
+  const feed = camera ? placeFeeds[camera.placeId] : undefined
+  if (!camera || !feed) return null
+  return (
+    <div className="monitor">
+      <header>
+        <strong>{camera.name}</strong>
+        <button type="button" onClick={onClose}>
+          关
+        </button>
+      </header>
+      <img src={feed.src} alt={feed.title} />
+      <p>对照用的画面，不是永联校区此刻的信号。{feed.title}。</p>
+    </div>
+  )
+}
+
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
   if (incident.kind === 'guard') {
     const behavior = guardLabel(incident.guard)
@@ -400,14 +423,5 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
         </a>
       </p>
     </div>
-  )
-}
-
-function Person() {
-  return (
-    <svg className="person-icon" viewBox="0 0 20 32" aria-hidden>
-      <circle cx="10" cy="5.5" r="3.4" />
-      <path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" />
-    </svg>
   )
 }
