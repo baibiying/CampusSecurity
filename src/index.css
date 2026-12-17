@@ -94,7 +94,7 @@ button { cursor: pointer; }
 }
 .login-hint { margin: 10px 0 0; color: #6d7d74; font-size: 12px; line-height: 1.5; }
 .duty-title strong { font-size: 18px; }
-.duty-title span, .duty-stats span { color: #6d7d74; font-size: 12px; }
+.duty-title span, .duty-stats .stat { color: #6d7d74; font-size: 12px; }
 .desk-switch { display: flex; background: #eef4ef; border-radius: 999px; padding: 3px; }
 .desk-switch button, .duty-actions button {
   border: 0;
@@ -131,6 +131,11 @@ button { cursor: pointer; }
 .duty-stats .stat.work { background: #dff3e8; border-color: #b3d8c3; }
 .duty-stats .stat.done { background: #eef1ef; border-color: #d0d8d3; }
 .duty-stats .stat.frames { background: #f4f6f5; border-color: #d8e0db; }
+.duty-stats button.stat {
+  transition: filter .12s ease, box-shadow .12s ease;
+}
+.duty-stats button.stat:hover { filter: brightness(.96); }
+.duty-stats button.stat.on { box-shadow: inset 0 0 0 1.5px currentColor; }
 .duty-stats b { font-size: 16px; }
 .duty-stats .stat.cams b { color: #245c3a; }
 .duty-stats b.hot { color: #c4472d; }
@@ -1105,6 +1110,20 @@ button { cursor: pointer; }
 .threshold input[type='range'] { width: 100%; margin-top: 8px; accent-color: #a15c12; }
 .threshold.heavy input[type='range'] { accent-color: #c4472d; }
 .close-dialog { margin-top: 10px; background: #eef4ef !important; color: #1c2b24 !important; }
+.stat-dialog { max-height: calc(100vh - 120px) !important; }
+.stat-table .stat-kind { white-space: nowrap; }
+.stat-table .stat-kind > span { display: inline-flex; align-items: center; gap: 6px; }
+.stat-table .event-glyph.fire { width: 10px; height: 14px; }
+.stat-table .event-glyph.crush svg { width: 9px; height: 13px; }
+.stat-table .event-glyph.guard { width: 14px; height: 18px; }
+.dialog .row-btn {
+  background: #eef4ef;
+  color: #1c2b24;
+  font-size: 12px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.dialog .row-btn:hover { background: #dfe9e2; }
 
 @media (max-width: 980px) {
   .duty { grid-template-rows: auto 520px 132px; height: auto; min-height: 100%; align-content: start; }
