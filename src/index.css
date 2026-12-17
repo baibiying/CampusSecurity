@@ -45,24 +45,17 @@ button { cursor: pointer; }
 .duty-body {
   min-height: 0;
   display: grid;
-  grid-template-columns: 230px 1fr 300px;
+  grid-template-columns: 230px 1fr;
 }
 
-.sim, .inbox {
+.sim {
   background: #fff;
   border-right: 1px solid #e3ebe4;
   padding: 12px;
   overflow: auto;
 }
-.inbox { border-right: 0; border-left: 1px solid #e3ebe4; background: #f3f8f3; }
-.inbox.busy { background: #fff; }
-.sim h3, .inbox h3 { margin: 0 0 4px; font-size: 14px; }
-.notice-rule { margin: 0 0 10px; color: #6d7d74; font-size: 12px; line-height: 1.5; }
-.notice { margin: 4px 0; font-size: 13px; font-weight: 600; }
-.notice.light { color: #1f6b45; }
-.notice.mid { color: #a15c12; }
-.notice.heavy { color: #c4472d; }
-.sim p, .inbox-empty p { margin: 0 0 10px; color: #6d7d74; font-size: 12px; line-height: 1.5; }
+.sim h3 { margin: 0 0 4px; font-size: 14px; }
+.sim p { margin: 0 0 10px; color: #6d7d74; font-size: 12px; line-height: 1.5; }
 .sim-group { margin: 10px 0 4px; color: #7b8b82; font-size: 12px; }
 .cam-row {
   margin-bottom: 8px;
@@ -135,7 +128,6 @@ button { cursor: pointer; }
   background: #243028;
   box-shadow: 0 0 0 1px #fff;
 }
-.task-top strong { display: inline-flex; align-items: center; min-height: 22px; }
 .film em .event-glyph.fire { width: 10px; height: 14px; }
 .film em .event-glyph.crush svg { width: 8px; height: 12px; }
 .film em .event-glyph.guard { width: 14px; height: 18px; }
@@ -234,7 +226,7 @@ button { cursor: pointer; }
   padding: 8px 10px;
   font-size: 13px;
 }
-.viewer-bar button, .task button, .dialog button {
+.viewer-bar button, .dialog button {
   border: 0;
   border-radius: 999px;
   padding: 4px 10px;
@@ -670,27 +662,12 @@ button { cursor: pointer; }
 .feed-crowd .person-icon { width: 12px; height: 18px; fill: #f0c2b4; margin-left: -4px; }
 @keyframes scan { from { top: -12px; } to { top: 64px; } }
 
-.inbox-empty { margin-top: 28px; text-align: center; color: #3e6b52; }
-.inbox-empty strong { display: block; margin-bottom: 6px; }
-.task {
-  background: #fff;
-  border: 1px solid #ead3b0;
-  border-radius: 10px;
-  padding: 10px;
-  margin-bottom: 10px;
-}
-.task-top { display: flex; justify-content: space-between; font-size: 13px; }
-.task p { font-size: 13px; line-height: 1.5; }
-.warn-line { color: #a15c12; }
-.task-ops { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.task-ops select, .dialog textarea {
+.dialog textarea {
   width: 100%;
   border: 1px solid #d5e0d8;
   border-radius: 8px;
   padding: 6px;
 }
-.task button { background: #1f6b45; }
-.task .done { background: #245c8a; }
 
 .film {
   display: flex;

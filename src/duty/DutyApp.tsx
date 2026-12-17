@@ -12,13 +12,8 @@ import {
   type IncidentKind,
 } from './model'
 import {
-  alertNotice,
-  crowdLayers,
   defaultThresholds,
-  formatClock,
-  formatDuration,
   ingestFrames,
-  notifyLabel,
   notifyOptions,
   type AlertThresholds,
   type ArmedWatch,
@@ -180,57 +175,6 @@ export function DutyApp() {
           )}
           {monitor ? <Monitor incident={monitor} onClose={() => setMonitor(null)} /> : null}
         </section>
-
-        <aside className={`inbox ${incidents.length ? 'busy' : ''}`}>
-          <h3>地图上的实况</h3>
-          <p className="notice-rule">
-            轻通知{notifyLabel(thresholds.notify.轻)}，中通知{notifyLabel(thresholds.notify.中)}，重通知
-            {notifyLabel(thresholds.notify.重)}。
-          </p>
-          {incidents.length === 0 ? (
-            <div className="inbox-empty">
-              <strong>画面在传，还没有事件</strong>
-              <p>某一路认出纵火、踩踏或安保异常后，出事地点会按后续帧变。</p>
-            </div>
-          ) : (
-            incidents.map((item) => {
-              const notice = alertNotice(item.grade, thresholds.notify)
-              return (
-              <article key={item.id} className="task">
-                <div className="task-top">
-                  <strong aria-label={item.kind === 'guard' ? guardLabel(item.guard) : kindLabel(item.kind)}>
-                    <EventGlyph kind={item.kind} guard={item.guard} />
-                  </strong>
-                  <span>第 {item.frames} 帧</span>
-                </div>
-                <p className={`notice ${notice.tone}`}>
-                  {notice.grade} · 通知{notice.who}
-                </p>
-                <p>
-                  {item.name}
-                  {` · 置信度 ${Math.round(item.confidence * 100)}%`}
-                  {item.kind === 'fire'
-                    ? ` · 蔓延 ${item.spreadMeters.toFixed(0)} 米`
-                    : item.kind === 'crush'
-                      ? ` · 约 ${item.people} 人 · 堆叠 ${crowdLayers(item.people)} 层`
-                      : null}
-                </p>
-                <p className="warn-line">
-                  {formatClock(item.startedAt)} 开始 · 已持续 {formatDuration(item.updatedAt - item.startedAt)}
-                </p>
-                <div className="task-ops">
-                  <button type="button" onClick={() => setMonitor(item)}>
-                    看监控画面
-                  </button>
-                  <button type="button" onClick={() => toggle(item.cameraId, item.kind, item.guard)}>
-                    这路不再报
-                  </button>
-                </div>
-              </article>
-              )
-            })
-          )}
-        </aside>
       </div>
 
       <footer className="film">
