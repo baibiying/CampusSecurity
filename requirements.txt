@@ -1,0 +1,16 @@
+# CampusSecurity algo 运行依赖（Python 3.11）
+# Windows + NVIDIA GPU 安装示例：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 纯 CPU 机器去掉 --index-url 即可（torch 会装 CPU 版，速度慢但可跑）。
+torch>=2.11.0
+torchvision>=0.26.0
+ultralytics==8.4.244
+opencv-python>=4.10.0
+numpy>=2.0.0
+PyYAML>=6.0.0
+lapx>=0.13.0
+Pillow>=10.0.0
+# 后端 API（algo/server.py）
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.0.0

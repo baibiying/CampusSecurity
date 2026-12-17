@@ -4,3 +4,17 @@ dist
 *.local
 .env
 .env.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# 算法运行产物（每次可重新生成）
+algo/data/outputs/
+
+# 大文件：模型权重与样例数据不纳入 git
+algo/models/*.pt
+algo/data/frames/
+algo/data/samples/
+algo/data/*.downloading
