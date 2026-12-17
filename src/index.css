@@ -549,6 +549,23 @@ button { cursor: pointer; }
   top: calc(50% - 52px);
   animation: guardSway 1.5s ease-in-out infinite;
 }
+.guard-person.phone img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.guard-person.phone i {
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  width: 18px;
+  height: 24px;
+  border-radius: 2px;
+  background: #243028;
+  box-shadow: 0 0 0 2px #fff;
+  pointer-events: none;
+}
 @keyframes guardSway {
   0%, 100% { transform: translateY(0) rotate(0deg); }
   50% { transform: translateY(-5px) rotate(-4deg); }

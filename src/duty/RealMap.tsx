@@ -463,12 +463,14 @@ function GuardMark({
     <div className="incident" style={{ left, top }}>
       <span className={`guard-zone ${phone ? 'phone' : 'absent'}`} />
       {phone ? (
-        <GuardIcon
-          className="guard-person phone"
-          onOpen={onOpen}
-          onShow={() => onShow(incident.id)}
-          onHide={onHide}
-        />
+        <span className="guard-person phone">
+          <GuardIcon
+            onOpen={onOpen}
+            onShow={() => onShow(incident.id)}
+            onHide={onHide}
+          />
+          <i />
+        </span>
       ) : (
         <GuardIcon
           className="guard-person away"
