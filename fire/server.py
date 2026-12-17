@@ -1,7 +1,7 @@
 """火情识别：每路每秒看 2 张，算出把握和级别，网页上能看到每一步。
 
 运行：python3 fire/server.py    只给这台电脑自己看。要准备什么见 README。
-这里只显示"该通知谁"，不真的发消息。
+火情模型一直盯着，看图模型隔几秒复核一次，两个都说有才到一级。这里只显示"该通知谁"，不真的发消息。
 """
 import argparse, base64, importlib.util, json, queue, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from confidence import Confidence
 from detect import Finder, Model
+from second import Line, Second, mix
 
 spec = importlib.util.spec_from_file_location("live_server", LIVE / "server.py")   # 拉画面、断线重连用直播页那一套
 live_server = importlib.util.module_from_spec(spec)
@@ -43,6 +44,7 @@ class Watch:
         self.id, self.name, self.note, self.test = conf["id"], conf["name"], conf.get("note", ""), test
         self.cam = live_server.Camera(conf)
         self.finder, self.sure, self.last, self.count, self.event = Finder(model), Confidence("fire"), None, 0, None
+        self.second, self.line = Second(), None
         self.lock = threading.Lock()
 
     def look(self):
@@ -59,10 +61,14 @@ class Watch:
         img = cv2.imdecode(np.frombuffer(frame[1], np.uint8), cv2.IMREAD_COLOR)
         start = time.time()
         r = self.finder.look(img)
+        took = round((time.time() - start) * 1000)
+        on, said = bool(self.line and self.line.on), self.second.now()
+        r["like"] = round(mix(r["like"], r["score"], said, self.second.row, on, self.sure.value), 2)
+        self.second.show(img, (r["like"] > .5 or self.sure.level is not None) and self.sure.level != 1)
         with self.lock:
             level = self.sure.see(r["like"], seconds)
             self.note_event(level, r, t)
-            out = {**base, **r, "ms": round((time.time() - start) * 1000), "confidence": round(self.sure.value), "level": level, "who": WHO.get(level, []), "event": self.event}
+            out = {**base, **r, "ms": took, "check": {"on": on, "fire": said, "ago": round(time.time() - self.second.at) if said is not None else None, "ms": self.second.ms}, "confidence": round(self.sure.value), "level": level, "who": WHO.get(level, []), "event": self.event}
         if self.test:                                       # 只有演示视频才给图；真摄像头永远不给
             small = cv2.resize(img, (560, round(img.shape[0] * 560 / img.shape[1])))
             out["picture"] = "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", small, [1, 70])[1]).decode()
@@ -79,12 +85,15 @@ class Watch:
         self.event.update(level=level, confidence=round(self.sure.value), seconds=round(t - self.event["began"]))
         if r["box"]:
             self.event["detail"] = place(r["box"]) + "疑似有火苗"
+        elif self.second.now():
+            self.event["detail"] = "画面里疑似有火苗，位置不清楚"
 
     def answer(self, real):
         with self.lock:
             self.sure.answer(real)
             if not real:
                 self.event = None
+                self.second.clear()
             elif self.event:
                 self.event["state"] = "taken"
 
@@ -92,6 +101,9 @@ class Watch:
 class Hub:
     def __init__(self, watches):
         self.watches, self.pages, self.lock = watches, set(), threading.Lock()
+        self.line = Line([w.second for w in watches])
+        for w in watches:
+            w.line = self.line
         threading.Thread(target=self.work, daemon=True).start()
 
     def work(self):
