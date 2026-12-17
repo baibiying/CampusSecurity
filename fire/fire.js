@@ -34,14 +34,22 @@ async function start() {
 }
 
 function steps(d) {
-  if (d.state !== 'live') return ['看不清', '没有问', '停住不动', '保持不变'];
+  if (d.state !== 'live') return ['看不清', '没有问', '停住不动', '保持不变', '没有问'];
   const push = d.like > .5 ? '往上加' : d.confidence > 0 ? '往下减' : '没加';
-  return [d.box ? `在跳动，${Math.round(d.move)}` : '没有可疑的', d.score == null ? '不用问' : `${Math.round(d.score * 100)} 分像火`, `${push}，现在 ${d.confidence}`, d.level ? LEVEL[d.level][0] : '没到三级'];
+  return [d.box ? '有一块在跳动' : '没有可疑的', d.score == null ? '不用问' : `${Math.round(d.score * 100)} 分像火`, `${push}，现在 ${d.confidence}`, d.level ? LEVEL[d.level][0] : '没到三级', !d.check.on ? '没接上' : d.check.fire == null ? '还没看到' : `${d.check.fire ? '有火' : '没有火'}，${d.check.ago} 秒前`];
+}
+
+// 实际看得多快，电脑忙的时候会变慢
+function speed() {
+  const t = cams.get(open)?.trail.slice(-20) ?? [];
+  if (t.length < 3) return '刚开始看';
+  const gap = (t.at(-1)[0] - t[0][0]) / (t.length - 1) / 1000;
+  return gap < .75 ? '每路每秒约看 2 张' : `每路约 ${gap.toFixed(1)} 秒看一张`;
 }
 
 function paint() {
   const cut = Date.now() - heard > 4000;
-  $('status').textContent = cut ? '和后台断开了，正在重连' : `${cams.size} 路，每路每秒看 2 张`;
+  $('status').textContent = cut ? '和后台断开了，正在重连' : `${cams.size} 路，${speed()}`;
   $('status').className = cut ? 'bad' : '';
   for (const c of cams.values()) {
     c.button.className = c.now.level ? `l${c.now.level}` : '';

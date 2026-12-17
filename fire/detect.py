@@ -24,6 +24,7 @@ class Model:
         import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
+        opts.intra_op_num_threads = 4       # 留点力气给看图模型
         self.net = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
 
     def fire(self, img):
