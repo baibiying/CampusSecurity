@@ -1,5 +1,9 @@
 # 里面有摄像头账号密码
 cameras.json
+# 自己下载的模型和运行库
+models/
+lib/
+.venv/
 # 第一次运行时自动编译
 pose
 __pycache__/

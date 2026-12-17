@@ -50,12 +50,12 @@ class Tracker:
     def __init__(self):
         self.people, self.next = [], 1
 
-    def update(self, raw, ratio, now):
-        found = []
-        for p in sorted(raw, key=lambda p: -sum(j is not None for j in p)):
+    def update(self, raw, ratio, now, scores=None):
+        found, sure = [], []
+        for p, s in sorted(zip(raw, scores or [1] * len(raw)), key=lambda x: -sum(j is not None for j in x[0])):
             p = clean(p, ratio)
             if p and not any(same(p, q, ratio) for q in found):
-                found.append(p)
+                found.append(p); sure.append(s)
         # 离得最近的先配成同一个人
         pairs = []
         for t in self.people:
@@ -69,11 +69,12 @@ class Tracker:
                 continue
             used_t.add(key); used_p.add(i)
             self.follow(t, found[i], now, ratio)
+            t["score"] += (sure[i] - t["score"]) * .3
         for i, p in enumerate(found):
             if i not in used_p:
-                self.people.append({"id": self.next, "raw": p, "size": torso(p, ratio), "at": [now] * 15, "seen": now, "hits": 1}); self.next += 1
+                self.people.append({"id": self.next, "raw": p, "size": torso(p, ratio), "score": sure[i], "at": [now] * 15, "seen": now, "hits": 1}); self.next += 1
         self.people = [t for t in self.people if now - t["seen"] < (GONE if t["hits"] >= BORN else .15)]
-        return [{"id": t["id"], "size": round(t["size"]), "joints": [[round(v) for v in j] if j else None for j in t["raw"]]} for t in self.people if t["hits"] >= BORN]
+        return [{"id": t["id"], "size": round(t["size"]), "score": round(t["score"] * 100), "joints": [[round(v) for v in j] if j else None for j in t["raw"]]} for t in self.people if t["hits"] >= BORN]
 
     def follow(self, t, p, now, ratio):
         t["size"] += (torso(p, ratio) - t["size"]) * .15   # 人的大小不会突然变，慢慢跟

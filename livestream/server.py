@@ -1,9 +1,10 @@
 """校园直播页的后台：拉摄像头 → 找关节点 → 只把关节点坐标发给网页。
 
 原画只在内存里过一下，不写硬盘，也没有任何接口能取到它。
-只用 Python 自带的库，另外要装 ffmpeg。运行：python3 server.py
+后台只用 Python 自带的库，另外要装 ffmpeg。识别有两种：RTMO（好，见 README）和苹果 Vision（只有 Mac 有）。
+运行：python3 server.py
 """
-import argparse, json, queue, shutil, struct, subprocess, sys, threading, time
+import argparse, json, os, queue, shutil, struct, subprocess, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from track import Tracker
@@ -19,14 +20,16 @@ now = lambda: int(time.time() * 1000)
 class Pose:
     """和识别程序一问一答。它挂了就重新拉起来。"""
 
-    def __init__(self):
-        self.lock, self.proc = threading.Lock(), None
+    def __init__(self, command):
+        self.command, self.lock, self.proc = command, threading.Lock(), None
+        # lib/ 是自己放运行库的地方，没有也行
+        self.env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "lib"), os.environ.get("PYTHONPATH")]))}
 
     def find(self, jpeg):
         with self.lock:
             try:
                 if self.proc is None or self.proc.poll() is not None:
-                    self.proc = subprocess.Popen([ROOT / "pose"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self.env)
                 self.proc.stdin.write(struct.pack(">I", len(jpeg)) + jpeg)
                 self.proc.stdin.flush()
                 return json.loads(self.proc.stdout.readline())
@@ -90,8 +93,8 @@ class Camera:
 class Hub:
     """识别每一路，再发给所有打开的网页。"""
 
-    def __init__(self, cameras):
-        self.cameras, self.pages, self.lock, self.pose = cameras, set(), threading.Lock(), Pose()
+    def __init__(self, cameras, pose):
+        self.cameras, self.pages, self.lock, self.pose = cameras, set(), threading.Lock(), pose
         threading.Thread(target=self.work, daemon=True).start()
 
     def send(self, data):
@@ -114,7 +117,7 @@ class Hub:
                     cam.frame, busy = None, True
                     r = self.pose.find(frame[1])
                     if "people" in r:
-                        self.send({"id": cam.id, "state": "live", "at": frame[0], "ratio": r["ratio"], "people": cam.tracker.update(r["people"], r["ratio"], time.time())})
+                        self.send({"id": cam.id, "state": "live", "at": frame[0], "ratio": r["ratio"], "people": cam.tracker.update(r["people"], r["ratio"], time.time(), r.get("scores"))})
                         told[cam.id] = ("live", time.time())
                         continue
                     state = "blind"               # 有画面但识别不了，不能当成没事
@@ -124,6 +127,27 @@ class Hub:
                     told[cam.id] = (state, time.time())
             if not busy:
                 time.sleep(.01)
+
+
+def choose(want):
+    """挑识别程序，先拿一张空图试一下，真能用才算。"""
+    blank = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "quiet", "-f", "lavfi", "-i", "color=gray:s=704x576", "-frames:v", "1", "-f", "mjpeg", "-"], capture_output=True).stdout
+    if want in ("auto", "rtmo"):
+        if (ROOT / "models" / "rtmo-s.onnx").exists():
+            pose = Pose([sys.executable, str(ROOT / "pose_rtmo.py")])
+            if "people" in pose.find(blank):
+                return pose, "RTMO"
+            print("RTMO 没跑起来，多半是库没装：pip install -r requirements.txt", flush=True)
+        else:
+            print("没有 RTMO 模型，下载办法见 README。", flush=True)
+    if want in ("auto", "vision") and sys.platform == "darwin":
+        if not (ROOT / "pose").exists():
+            print("第一次运行，编译识别程序……", flush=True)
+            subprocess.run(["swiftc", "-O", str(ROOT / "pose.swift"), "-o", str(ROOT / "pose")], check=True)
+        pose = Pose([str(ROOT / "pose")])
+        if "people" in pose.find(blank):
+            return pose, "苹果 Vision"
+    sys.exit("没有能用的识别程序。")
 
 
 def handler(hub):
@@ -180,20 +204,19 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=47840)
     ap.add_argument("--cameras", default=str(ROOT / "cameras.json"))
+    ap.add_argument("--model", choices=["auto", "rtmo", "vision"], default="auto")
     a = ap.parse_args()
     if not Path(a.cameras).exists():
         print("没有 cameras.json，先放模拟视频。接真摄像头：照着 cameras.example.json 写一份。", flush=True)
         a.cameras = ROOT / "cameras.demo.json"
     if not shutil.which("ffmpeg"):
         sys.exit("没装 ffmpeg。先运行 brew install ffmpeg。")
-    if not (ROOT / "pose").exists():
-        print("第一次运行，编译识别程序……", flush=True)
-        subprocess.run(["swiftc", "-O", str(ROOT / "pose.swift"), "-o", str(ROOT / "pose")], check=True)
+    pose, name = choose(a.model)
     cameras = [Camera(c) for c in json.loads(Path(a.cameras).read_text("utf-8"))]
     # 只有这台电脑能打开。要给别的电脑看，先加登录再改
-    web = ThreadingHTTPServer(("127.0.0.1", a.port), handler(Hub(cameras)))
+    web = ThreadingHTTPServer(("127.0.0.1", a.port), handler(Hub(cameras, pose)))
     web.daemon_threads = True
-    print(f"打开 http://127.0.0.1:{a.port}/  共 {len(cameras)} 路", flush=True)
+    print(f"打开 http://127.0.0.1:{a.port}/  共 {len(cameras)} 路，识别用 {name}", flush=True)
     try:
         web.serve_forever()
     except KeyboardInterrupt:

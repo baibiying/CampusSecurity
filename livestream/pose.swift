@@ -30,7 +30,12 @@ while let head = readExactly(4) {
             do {
                 try VNImageRequestHandler(cgImage: image).perform([request])
                 // 坐标换成 0 到 1000 的整数；没看清的关节给 null
-                answer["people"] = (request.results ?? []).map { person in
+                let found = request.results ?? []
+                // 每个人认得有多清楚：15 个关节的分数取平均，0 到 1
+                answer["scores"] = found.map { person in
+                    Double(order.reduce(Float(0)) { $0 + ((try? person.recognizedPoint($1))?.confidence ?? 0) }) / Double(order.count)
+                }
+                answer["people"] = found.map { person in
                     order.map { name -> Any in
                         guard let p = try? person.recognizedPoint(name), p.confidence > 0.2 else { return NSNull() }
                         return [Int(p.location.x * 1000), Int((1 - p.location.y) * 1000)]
