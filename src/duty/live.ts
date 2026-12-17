@@ -28,7 +28,7 @@ export interface CameraFrame {
 
 export type AlertGrade = '轻' | '中' | '重'
 
-export const notifyOptions = ['保安', '学校领导', '120'] as const
+export const notifyOptions = ['保安', '学校安全负责人', '120'] as const
 
 export type NotifyWho = (typeof notifyOptions)[number]
 
@@ -38,7 +38,7 @@ export interface NotifyTargets {
   重: NotifyWho[]
 }
 
-export const defaultNotify: NotifyTargets = { 轻: ['保安'], 中: ['学校领导'], 重: ['120'] }
+export const defaultNotify: NotifyTargets = { 轻: ['保安'], 中: ['学校安全负责人'], 重: ['120'] }
 
 export function notifyLabel(who: readonly string[]) {
   return who.length ? who.join('、') : '未填写'
