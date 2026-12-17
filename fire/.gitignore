@@ -1,0 +1,7 @@
+# 里面有摄像头账号密码
+cameras.json
+# 自己下载的模型和运行库，自动造的演示视频
+models/
+lib/
+demo/
+__pycache__/
