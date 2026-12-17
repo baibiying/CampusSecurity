@@ -13,19 +13,18 @@ export const placeFeeds: Record<string, { src: string; title: string }> = {
 /** 对照用的画面，不是永联校区自己的信号。 */
 export const monitorFootage: Record<
   IncidentKind,
-  { title: string; detail: string; href?: string; gif?: string; mp4?: string; startAt?: number }
+  { title: string; detail: string; href?: string; gif?: string; mp4?: string; startAt?: number; source?: 'public' | 'local-demo'; sampleVideo?: string }
 > = {
   fire: {
-    title: '楼道监控起火',
-    detail: '一楼左侧监控拍到的电动车起火，2025年3月21日。',
-    href: 'https://baijiahao.baidu.com/s?id=1842013107528266088',
-    gif: '/footage/lobby-fire.gif',
+    title: '火情可见光样例',
+    detail: '本地点位演示视频：依据中心亮度和扩散范围估计火源置信度；不是校园实时监控。',
+    sampleVideo: '/footage/fire-smallpoint-1.mp4',
+    source: 'local-demo',
   },
   crush: {
     title: '人群拥挤画面',
-    detail: '央视新闻播出的韩国首尔梨泰院人群画面，2022年10月29日。',
-    href: 'https://baijiahao.baidu.com/s?id=1748292350006290433',
-    gif: '/footage/itaewon-crowd.gif?v=3',
+    detail: '室内人群密集、挤成一团的监控画面。',
+    sampleVideo: '/footage/crowd_indoor.mp4',
   },
   guard: {
     title: '值班室里的保安',

@@ -37,9 +37,9 @@ def _load_detector(cam: dict, config: dict, shared: dict):
     ctype = cam.get("type")
     if ctype == "crowd":
         return CrowdDetector(cam, config, shared)
-    if ctype == "climb":
-        from .climb_detector import ClimbDetector
-        return ClimbDetector(cam, config, shared)
+    if ctype == "guard":
+        from .guard_detector import GuardDetector
+        return GuardDetector(cam, config, shared)
     return None
 
 
@@ -330,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.only and cam.get("id") != args.only:
             continue
         ctype = cam.get("type")
-        if ctype not in ("crowd", "climb"):
+        if ctype not in ("crowd", "guard"):
             print(f"[skip] {cam.get('id')}: type '{ctype}' 尚未实现")
             continue
         det = _load_detector(cam, config, shared)

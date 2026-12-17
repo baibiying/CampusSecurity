@@ -21,7 +21,7 @@ import {
 } from './live'
 
 /** 与后端 config.yaml 中 id 一一对应的实时视频点位 */
-export const LIVE_CAMERA_IDS = ['field-east', 'gym-east'] as const
+export const LIVE_CAMERA_IDS = ['field-east', 'gym-east', 'fire-sample'] as const
 export type LiveCameraId = (typeof LIVE_CAMERA_IDS)[number]
 
 const GRADE_KEYS: AlertGrade[] = ['轻', '中', '重']
@@ -53,7 +53,7 @@ export interface CrowdStatus {
   level: 'none' | 'light' | 'medium' | 'heavy'
   level_brief: string
   level_short: string
-  has_alert: boolean
+  has_alert?: boolean
   grade: AlertGrade | null
   confidence: number
   count: number
@@ -68,6 +68,10 @@ export interface CrowdStatus {
   started_at: number
   updated_at: number
   frames: number
+  type?: 'crowd' | 'fire'
+  box?: [number, number, number, number] | null
+  center_brightness?: number
+  spread_ratio?: number
 }
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null> {
@@ -141,20 +145,43 @@ export async function pushThresholds(cameraId: string, next: AlertThresholds): P
   }
 }
 
+/** 人员密集演示模式：normal = 默认正常视频（人少不预警）；crush = 该点位对应的密集视频 */
+export type CrowdScenario = 'normal' | 'crush'
+
+/** 人员密集实时视频点位（与后端 config.yaml 的 body/后端 id 一致；fire-sample 等非 crowd 点位不参与切换） */
+export const CROWD_CAMERA_IDS = ['field-east', 'gym-east'] as const
+
+export async function setCrowdScenario(cameraId: string, mode: CrowdScenario): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl(`/api/crowd/cameras/${encodeURIComponent(cameraId)}/scenario`), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 /** 后端状态 -> 前端识别命中（无预警返回 null） */
 export function statusHit(status: CrowdStatus | null | undefined): AssumedHit | null {
-  if (!status || !status.has_alert || !status.grade) return null
+  if (!status || status.has_alert === false || status.level === 'none') return null
+  const grade = status.grade ?? (status.level === 'light' ? '轻' : status.level === 'medium' ? '中' : status.level === 'heavy' ? '重' : null)
+  if (!grade) return null
   const confidence = typeof status.confidence === 'number' ? status.confidence : 0
   const people = typeof status.count === 'number' ? status.count : (status.people ?? 0)
-  const spread = typeof status.spread_m === 'number' && status.spread_m > 0 ? status.spread_m : 0.5
+  const spread = status.type === 'fire'
+    ? Math.max(2, Math.min(14, 2 + (status.spread_ratio ?? 0) * 220))
+    : typeof status.spread_m === 'number' && status.spread_m > 0 ? status.spread_m : 0.5
   return {
-    kind: 'crush',
+    kind: status.type === 'fire' ? 'fire' : 'crush',
     severity: Math.min(1, Math.max(0.1, confidence)),
     spreadMeters: spread,
     people,
     minutes: 0,
     confidence,
-    grade: status.grade,
+    grade,
   }
 }
 

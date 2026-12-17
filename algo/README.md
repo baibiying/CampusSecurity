@@ -1,6 +1,6 @@
 # CampusSecurity 算法模块（algo/）
 
-校园安防算法：**踩踏 / 人员密集**（按人与人距离 + 置信度分级，已可用，含后端 API、本地视频实时标注）、**翻墙攀爬**（代码已写好，待第三视角数据集接入标定）、**火情**（占位）。
+校园安防算法：**踩踏 / 人员密集**（按人与人距离 + 置信度分级，已可用，含后端 API、本地视频实时标注）、**保安在岗 / 偷懒**（`guard_detector.py`：不在岗 / 玩手机 / 打瞌睡，姿态模型，待值班室视频接入标定）、**火情**（占位）。
 只依赖摄像头固定机位画面，不依赖前端；输出事件 JSON + 脱敏火柴人图 + 带距离连线的标注视频供后端 / WebSocket / 前端消费。
 
 ## 目录结构
@@ -11,16 +11,16 @@ algo/
 ├── crowding.py          # 人员密集核心：落脚点->米制坐标、两两距离、过近人数/连片/局部密度 -> 置信度
 ├── rules.py             # 置信度分级 level_from_confidence、校验、滑块覆盖 apply_slider_overrides、通知对象
 ├── crowd_detector.py    # 踩踏检测器：YOLO 行人 + 姿态 + crowding 判定 + 防抖/冷却 + 火柴人渲染
-├── climb_detector.py    # 翻墙攀爬：姿态 + 跟踪 + 墙顶线几何 + 状态机（待数据集接入）
+├── guard_detector.py    # 保安在岗/偷懒：姿态 + 跟踪 + 岗位区域 + 不在岗/玩手机/打瞌睡（待视频接入）
 ├── server.py            # FastAPI 后端：阈值缓存 + REST/WS 接口（前端滑块改阈值写缓存）
 ├── run_cli.py           # 命令行运行器：读配置/缓存 → 跑算法 → 输出脱敏图 + events.json
-├── common.py            # 配置加载、Event 数据结构、中文绘制、ROI/墙线几何
+├── common.py            # 配置加载、Event 数据结构、中文绘制、ROI/几何
 ├── models/              # yolo11n.pt（行人检测）、yolo11n-pose.pt（姿态），首次自动下载
 └── data/
     ├── samples/         # 公开样例图/视频（仅跑通流程用，不含真实校园数据）
     ├── videos/          # 本地视频输入目录（见 algo/data/videos/README.md）
-    │   ├── crowd/       #   人群密集/踩踏（crowd_1/crowd_2 对应前端 field-east / gym-east，crowd_demo.webm 为演示底片）
-    │   ├── climb/       #   翻墙/攀爬（第三视角）
+    │   ├── crowd/       #   人群密集/踩踏（实时点位演示视频，见下方“人员密集演示模式”）
+    │   ├── guard/       #   保安在岗/玩手机/打瞌睡（值班室监控，占位）
     │   └── fire/        #   火焰/火情
     ├── frames/          # 调试抽帧
     └── outputs/         # 运行产物（已 gitignore），含 thresholds_cache.json 阈值缓存
@@ -69,10 +69,24 @@ algo/
    （或改 `config.yaml` 的 `cam_crowd_local.source` / `roi` 后 `--only cam_crowd_local`）。
 3. 输出 `cam_video_local_annotated.mp4`（或 `cam_crowd_local_annotated.mp4`）与逐帧 `*_frames.json`；
    每帧结果里有 `level` / `level_text` / `level_brief`，即 正常 / 轻度(轻) / 中度(中) / 重度(重)。
-4. 后端 `server.py` 的视频点位（`field-east` 读 `crowd_1.mp4`、`gym-east` 读 `crowd_2.mp4`、`cam_crowd_local`）首次被 `/status`、`/frame` 或 `/mjpeg` 访问时自动启动后台逐帧分析线程：读取视频（循环播放），每帧叠加检测框/骨架/距离连线并编码为 JPEG；前端 `<img src="/api/crowd/cameras/field-east/mjpeg">` 持续取最新画面，`/status` 返回同一份最新检测结果。`cam_crowd_local` 也可用 `POST /analyze` 单步取帧。
+4. 后端 `server.py` 的视频点位（`field-east`、`gym-east`、`cam_crowd_local`、`fire-sample`）首次被 `/status`、`/frame` 或 `/mjpeg` 访问时自动启动后台逐帧分析线程：读取视频（循环播放），每帧叠加检测框/骨架/距离连线并编码为 JPEG；前端 `<img src="/api/crowd/cameras/field-east/mjpeg">` 持续取最新画面，`/status` 返回同一份最新检测结果。`cam_crowd_local` 也可用 `POST /analyze` 单步取帧。
 
-前端演示视频：`algo/data/videos/crowd/crowd_1.mp4`（2032×1080，30fps，208 帧）→ `field-east` 操场西看台 · 东；
-`crowd_2.mp4`（2032×1080，30fps，133 帧）→ `gym-east` 体育馆门口 · 东；默认参数下两路均为重度预警（置信度约 0.9+）。
+### 人员密集演示模式（normal / crush）
+
+实时点位 `field-east`（操场西看台 · 东）和 `gym-east`（体育馆门口 · 东）默认都在放 `crowd_gym_normal.mp4`（人少 -> 正常，不预警，检测 `conf` 设 0.55 避免远处低把握误检凑成过近）；
+前端点「模拟识别事件 · 人员踩踏」选中某一具体场景/方位后，前端调用
+`PUT /api/crowd/cameras/<id>/scenario {"mode":"crush"}`，后端按 `config.yaml` 的 `crowd_modes` 把该点位切到对应密集视频（不选时切回 `normal`）：
+
+| 模式 / 点位 | 视频（`algo/data/videos/crowd/`） | 检测 conf | 默认参数下效果 |
+|---|---|---|---|
+| normal（所有实时点位） | `crowd_gym_normal.mp4` | 0.55 | 正常，不预警 |
+| crush · `field-east` | `crowd_playground_2.mp4` | 0.06 | 中度（置信度约 0.6~0.75，通知学校领导） |
+| crush · `gym-east` | `crowd_gym_indoor.mp4` | 0.06 | 重度（置信度约 0.85~0.97，通知学校领导 + 120） |
+| crush · 其他实时点位（占位） | `crowd_playground.mp4` | 0.06 | 轻/中度 |
+
+换视频只改 `crowd_modes.crush.place_sources` / `camera_sources` 里的文件名即可。
+前端非实时点位（模拟事件弹层的对照画面）用 `public/footage/crowd_indoor.mp4`（原 `itaewon-crowd.gif` 已删除）；
+`crowd_1.mp4` / `crowd_2.mp4` 仍可用 `--video` 或 `cam_crowd_local` 离线演示满载人群（重度）。
 另外 `crowd_demo.webm`（复制自 `samples/crowd_festival.webm`，竖屏 720×1280，30fps，约 10.8s）：逐帧跑完 323 帧，峰值置信度 0.857（19 人中 15 人过近）→ 重度；分布：正常 171 帧 / 轻度 76 帧 / 中度 74 帧 / 重度 2 帧，触发 25 条事件。
 
 ## 人员密集判定（crowding.py）
@@ -165,14 +179,18 @@ curl -X PUT ... -d '{"crowding":{"close_distance_m":0.5,"min_close_persons":6}}'
 3. **标定 `homography`**（推荐）：在画面中选 ≥4 个已知地面坐标点求像素→米单应矩阵，填入点位 `crowding.homography`；没有条件时用 `shoulder_width_m` 估算，按现场效果微调。
 4. 按误报调 `conf`（远景小目标 0.15）、`imgsz`（1280）、`dwell_frames`（视频建议 2~5）、`cooldown_sec`；`area_m2` 仅用于展示整幅平均密度，不参与判定。
 
-## 翻墙（climb_detector.py）—— 待第三视角数据集
+## 保安在岗 / 偷懒（guard_detector.py）—— 待值班室视频接入
 
-- 用户已明确：**翻墙必须用固定机位第三视角监控**（能看到完整墙体线和人体全身），不用第一视角素材。
-- 当前 `config.yaml` 里 `cam_climb_fence` 段整体注释占位，等数据集到位后填写：
-  - `wall_line: [[x1, y1], [x2, y2]]` 墙顶线像素坐标（线上方 = 墙外/翻越后区域）
-  - `near_band`（靠近距离，身高倍数）、`loiter_sec`（靠近停留触发轻级）、`hands_over_ratio`（手腕过线判定）、`confirm_frames`、`reset_after_sec`、`cooldown_sec`、`stride`
-- 状态机：`normal → approach(轻) → climb(中) → vaulted(重)`，通知对象沿用 `rules.py`。
-- `climb_detector.py` 代码已写完但**尚未在真实素材上验证**，数据集接入后需标定墙顶线并实测调参。
+翻墙攀爬检测已删除，改为检查安保在不在岗、在不在偷懒（玩手机 / 打瞌睡），与前端 `guard` 对齐：
+
+- `type: guard` 点位，姿态模型 `yolo11n-pose.pt` + 跟踪，`post_roi` 标定岗位区域；判定三种行为：
+  - `absent` 不在岗：岗位区域连续 `absent_sec` 秒没人；
+  - `phone` 玩手机：岗位内有人，持续低头且手举在胸前/脸前超过 `phone_sec` 秒；
+  - `dozing` 打瞌睡：岗位内有人，持续低头且身体几乎不动超过 `dozing_sec` 秒；
+- 置信度随持续时间上升（刚到门槛约 0.40，持续 2 倍门槛约 0.90），按 `confidence_thresholds` 分 轻/中/重，通知对象沿用 `rules.py`；
+- 事件 `type="guard"`；`/status` 里带回前端字段：`guard` 只有 `absent` / `phone`（打瞌睡归到 `phone`，具体原因在 `behavior` 和 `guard_label`：不在岗 / 玩手机 / 打瞌睡），`duration_sec` 为持续秒数；
+- 当前 `config.yaml` 的 `gate-south` 段整体注释占位（仓库里还没有值班室监控视频，放入 `algo/data/videos/guard/` 后取消注释、标定 `post_roi` 即可），`guard_detector.py` 已用合成关键点测过状态机（不在岗 / 玩手机 / 打瞌睡 / 正常切换）；
+- `render_overlay` 输出带岗位区域框、骨架、行为标签和顶部信息条的标注画面，可直接作为 `GET /mjpeg` 画面。
 
 ## 火情（占位）
 
@@ -181,7 +199,7 @@ curl -X PUT ... -d '{"crowding":{"close_distance_m":0.5,"min_close_persons":6}}'
 ## 后续前端对接要点
 
 - 前端已通过 `src/duty/api.ts` 接入：
-  - 实时点位 `field-east`（操场西看台 · 东，`crowd_1.mp4`）/ `gym-east`（体育馆门口 · 东，`crowd_2.mp4`）每 800ms 轮询 `GET /status`，映射为后端等级/置信度/人数/通知对象 → 地图预警标记与事件卡；
+  - 实时点位 `field-east`（操场西看台 · 东）/ `gym-east`（体育馆门口 · 东）默认播放 `crowd_gym_normal.mp4`（正常不预警）；前端在「模拟识别事件 · 人员踩踏」选中该点位时调用 `PUT /scenario {"mode":"crush"}` 切到密集视频，结束/改选时切回 `normal`，详见上方“人员密集演示模式”；每 800ms 轮询 `GET /status`，映射为后端等级/置信度/人数/通知对象 → 地图预警标记与事件卡；
   - 点击这两路摄像头（缩略图或地图圆点）在现有监控弹层里播放 `GET /mjpeg` 带检测框/距离连线的动态画面，缩略图用 `GET /frame`；
   - 「通知门槛」弹层首次打开时用后端阈值/通知对象初始化，拖动滑块或勾选通知对象后 `PUT /thresholds` 写回两个实时点位（前端「中」→ `medium`、前端「重」→ `heavy`，`light` 取 `min(0.35, medium)`；通知对象按 `轻/中/重` 同步）；
   - 开发环境由 `vite.config.ts` 的 `/api` 代理转发到 `http://127.0.0.1:8765`（可用环境变量 `ALGO_API` 覆盖）；也可用 `VITE_ALGO_API` 直连（后端已开 CORS）。

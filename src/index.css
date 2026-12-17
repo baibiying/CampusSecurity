@@ -351,6 +351,10 @@ button { cursor: pointer; }
   background: #000;
   object-fit: contain;
 }
+.fire-demo-video { position: relative; width: 100%; }
+.fire-demo-video video { display: block; }
+.fire-demo-box { position: absolute; left: 24%; top: 29%; width: 48%; height: 44%; border: 2px solid #ffbe35; pointer-events: none; box-shadow: 0 0 0 9999px #05080818; }
+.fire-demo-box b { position: absolute; left: 0; top: -27px; padding: 3px 7px; color: #111; background: #ffbe35; font-size: 12px; }
 .monitor p {
   margin: 0;
   padding: 8px 10px 10px;

@@ -31,6 +31,27 @@ crowding_defaults:
   ref_local_density: 4.0       # 峰值局部密度参考值（人/m²）；9 人/m² 接近压迫性窒息
   weights: { close: 0.30, ratio: 0.20, cluster: 0.20, density: 0.30 }
 
+# 实时视频点位的“人员密集”演示资源（前端点「模拟识别事件 · 人员踩踏」时切换）：
+# - normal：没有点具体场景/方位时，所有实时点位都在放 crowd_gym_normal.mp4（人少 -> 正常，不预警）
+#   conf 调高，避免远处/模糊的低把握误检凑成“过近”而误报
+# - crush：点了具体场景/方位后，这一点位切到对应的密集视频（conf 调低，保证人群召回）
+#   按地点 field / gym / default 选择，camera_sources 可再按点位覆盖
+#   换视频时只改这里的文件名即可（文件都放在 algo/data/videos/crowd/）
+#   前端模拟人员密集对照画面（非实时点位）在 public/footage/crowd_indoor.mp4
+crowd_modes:
+  normal:
+    source: data/videos/crowd/crowd_gym_normal.mp4
+    conf: 0.55
+    imgsz: 1920
+  crush:
+    conf: 0.06
+    imgsz: 1920
+    place_sources:
+      field: data/videos/crowd/crowd_playground_2.mp4
+      gym: data/videos/crowd/crowd_gym_indoor.mp4
+      default: data/videos/crowd/crowd_playground.mp4
+    camera_sources: {}
+
 # 置信度分级默认阈值（0~1）：>=light 轻度，>=medium 中度，>=heavy 重度
 confidence_thresholds:
   light: 0.35
@@ -75,18 +96,21 @@ cameras:
       shoulder_width_m: 0.45
       scale_mode: width
 
-  # ========== 踩踏 / 人员密集（前端两路监控点位接入） ==========
+  # ========== 踩踏 / 人员密集（前端监控点位接入） ==========
   # id 与前端 src/duty/model.ts 的摄像头 id 一致（`${place.id}-${facing}`）：
-  #   field-east = 操场西看台 · 东（crowd_1.mp4）
-  #   gym-east   = 体育馆门口 · 东（crowd_2.mp4）
-  # 前端点击这两路监控时，通过 /api/crowd/cameras/<id>/mjpeg 播放叠加了检测框、
-  # 骨架、人头与距离连线的实时画面，并轮询 /analyze 的结果驱动地图预警。
+  #   field-east = 操场西看台 · 东
+  #   gym-east   = 体育馆门口 · 东
+  # 默认 source 用 crowd_gym_normal.mp4（人少 -> 正常，不预警）；
+  # 前端点「模拟识别事件 · 人员踩踏」选中某个点位后，调用
+  # PUT /api/crowd/cameras/<id>/scenario {"mode":"crush"} 切换到 crowd_modes 里对应的密集视频，
+  # 结束/改选其他事件时再切回 normal。前端通过 /mjpeg 看带检测框、骨架、距离连线的画面，
+  # 轮询 /status 驱动地图预警。
   - id: field-east
     name: "操场西看台 · 东"
     type: crowd
-    source: data/videos/crowd/crowd_1.mp4
+    source: data/videos/crowd/crowd_gym_normal.mp4
     imgsz: 1920          # 源视频 2032x1080，放大输入分辨率召回远处/模糊的小目标
-    conf: 0.10           # 人群密集且目标小，降低检测阈值
+    conf: 0.55           # normal 模式：远处小目标低把握过滤掉，避免正常画面误报
     pose_conf: 0.12
     roi: [[0, 0], [2032, 0], [2032, 1080], [0, 1080]]
     area_m2: 100.0       # 仅用于展示平均密度，不参与判定
@@ -100,9 +124,9 @@ cameras:
   - id: gym-east
     name: "体育馆门口 · 东"
     type: crowd
-    source: data/videos/crowd/crowd_2.mp4
+    source: data/videos/crowd/crowd_gym_normal.mp4
     imgsz: 1920
-    conf: 0.10
+    conf: 0.55
     pose_conf: 0.12
     roi: [[0, 0], [2032, 0], [2032, 1080], [0, 1080]]
     area_m2: 80.0
@@ -132,31 +156,31 @@ cameras:
       shoulder_width_m: 0.45
       scale_mode: width
 
-  # ========== 翻墙 / 翻越围栏（第三视角监控） ==========
-  # 待用户提供第三视角翻墙数据集后接入：
-  # - 监控必须是固定机位第三视角（能看到完整墙体/围墙线和人体全身），不能用第一视角素材
-  # - 按画面标定 wall_line（墙顶线：线上方 = 墙外），其余阈值按人体身高倍数自适应远近
-  # - id: cam_climb_fence
-  #   name: "围墙监控-东侧"
-  #   type: climb
-  #   source: data/samples/<第三视角翻墙视频>.mp4
+  # ========== 保安在岗 / 偷懒（不在岗 / 玩手机 / 打瞌睡）占位 ==========
+  # 对应前端 guard（安保异常：不在岗 / 玩手机），接入值班室/门岗视频后按前端摄像头 id 取消注释并标定：
+  # - id: gate-south                      # 与前端 src/duty/model.ts 的摄像头 id 一致
+  #   name: "正门广场 · 南"
+  #   type: guard
+  #   source: data/videos/guard/<值班室监控视频>.mp4
+  #   post_roi: [[x1, y1], [x2, y2]]       # 岗位区域（原图像素，矩形或四点多边形）
+  #   absent_sec: 15                       # 岗位区域连续无人多久 -> absent 不在岗
+  #   phone_sec: 10                        # 低头且手举胸前/脸前多久 -> phone 玩手机
+  #   dozing_sec: 20                       # 低头且身体几乎不动多久 -> dozing 打瞌睡（前端同归为玩手机 phone）
+  #   head_down_ratio: 0.05                # 鼻尖低于肩线多少身高（含余量）算低头
+  #   hand_near_ratio: 0.35                # 手腕在肩线下多少身高以内算“手举在身前”
+  #   motion_ratio: 0.02                   # 帧间位移小于身高几倍算静止
   #   imgsz: 640
   #   conf: 0.25
-  #   pose_conf: 0.30
-  #   wall_line: [[x1, y1], [x2, y2]]  # 墙顶线像素坐标，线上方(y 更小) = 墙外/翻越后区域
-  #   near_band: 1.5          # 距离墙顶线多少身高以内视为“靠近围墙”
-  #   loiter_sec: 0.8         # 靠近并停留多久触发“轻”级关注
-  #   hands_over_ratio: 0.05  # 手腕超过墙顶线多少身高算“手搭上墙”
-  #   confirm_frames: 2       # 翻越动作连续多少帧确认
-  #   reset_after_sec: 1.5    # 离开/回落多久后重置状态
-  #   velocity_window: 8      # 质心速度估计帧窗口
-  #   cooldown_sec: 3.0       # 同一人同一状态重复事件冷却
-  #   stride: 2               # 视频抽帧间隔
+  #   pose_conf: 0.3
+  #   cooldown_sec: 5.0                    # 同行为重复上报冷却
+  #   reset_after_sec: 2.0                 # 离开岗位多久后清空计时
 
-  # ========== 火情（后续接入，占位） ==========
-  # - id: cam_fire_gate
-  #   name: "校门监控-火情"
-  #   type: fire
-  #   source: data/samples/fire.mp4
-  #   conf: 0.25
-  #   fire_thresholds: { light: 0.30, medium: 0.55, heavy: 0.80 }
+  # ========== 火情演示点位（可见光视频替代实时监控） ==========
+  - id: fire-sample
+    name: "火情演示 · 可见光样例"
+    type: fire
+    source: data/videos/fire/fire_smallpoint_1.mp4
+    confidence_thresholds: {light: 0.35, medium: 0.50, heavy: 0.80}
+    stream_fps: 8
+    stream_width: 960
+    stream_quality: 82

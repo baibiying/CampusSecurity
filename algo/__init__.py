@@ -1,4 +1,4 @@
-"""CampusSecurity 算法模块（踩踏 / 翻墙 / 火情）。
+"""CampusSecurity 算法模块（踩踏 / 保安在岗 / 火情）。
 
 对外稳定接口：
     Detector(camera_cfg, config, shared_models=None)

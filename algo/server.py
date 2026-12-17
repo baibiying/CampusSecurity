@@ -14,6 +14,8 @@
      PUT    /api/crowd/cameras/{id}/thresholds        改阈值/通知对象（前端滑块调用，写入缓存）
      POST   /api/crowd/cameras/{id}/thresholds/reset  恢复默认
      GET    /api/crowd/cameras/{id}/status            最近一次检测结果（含等级/置信度/通知对象）
+     GET    /api/crowd/cameras/{id}/scenario          人员密集演示模式（normal / crush）与视频源
+     PUT    /api/crowd/cameras/{id}/scenario          切换演示视频源（normal=crowd_gym_normal；crush=密集视频）
      POST   /api/crowd/cameras/{id}/analyze           立即对当前 source（图/视频）跑一次/取最新结果
      GET    /api/crowd/stream/{id}?interval=1         按帧返回检测结果（前端轮询用）
      GET    /api/crowd/cameras/{id}/stick             最近一次脱敏火柴人视图（PNG）
@@ -45,6 +47,8 @@ from pydantic import BaseModel, Field
 
 from .common import Event, load_config, resolve_path
 from .crowd_detector import CrowdDetector
+from .fire_detector import FireDetector
+from .guard_detector import GUARD_CN, GuardDetector
 from .crowding import (LEVEL_BRIEF, LEVEL_SHORT, LEVEL_TEXT, apply_camera_override,
                        merge_crowding, resolve_params, validate_crowding)
 from .rules import (DEFAULT_CONFIDENCE_THRESHOLDS, LEVEL_ORDER,
@@ -141,8 +145,9 @@ class CameraState:
     def snapshot(self) -> dict:
         r = self.last_result
         if not r:
-            return {"camera_id": self.id, "level": "none", "raw_level": "none",
-                    "level_text": LEVEL_TEXT["none"], "level_brief": LEVEL_BRIEF["none"],
+            fire = self.cfg.get("type") == "fire"
+            return {"camera_id": self.id, "type": self.cfg.get("type"), "level": "none", "raw_level": "none",
+                    "level_text": "正常" if fire else LEVEL_TEXT["none"], "level_brief": LEVEL_BRIEF["none"],
                     "level_short": LEVEL_SHORT["none"], "confidence": 0.0, "count": 0,
                     "updated_at": 0.0, "started_at": 0.0, "frames": 0, "alert_frames": 0}
         keep = {k: v for k, v in r.items()
@@ -169,13 +174,17 @@ class AppState:
         self._lock = asyncio.Lock()
         # 每个点位的后台逐帧分析线程（视频源）与互斥锁
         self.workers: dict[str, threading.Thread] = {}
+        self.worker_stops: dict[str, threading.Event] = {}
         self._cam_locks: dict[str, threading.Lock] = {}
         self._det_lock = threading.Lock()
         self._worker_lock = threading.Lock()
+        self._detector_mode: dict[str, str] = {}
         self._infer_lock = threading.Lock()      # 多路后台线程共用同一组 YOLO 模型，推理串行化
         self._stop_workers = threading.Event()
+        # 人员密集演示模式：normal（默认，人少正常） / crush（切到密集视频触发预警）
+        self.modes: dict[str, str] = {}
         for cam in self.config.get("cameras", []) or []:
-            if cam.get("type") == "crowd":
+            if cam.get("type") in ("crowd", "fire", "guard"):
                 self.cameras[cam["id"]] = CameraState(cam, self.config)
 
     def _get_cam(self, camera_id: str) -> dict:
@@ -189,11 +198,35 @@ class AppState:
             self._cam_locks[camera_id] = threading.Lock()
         return self._cam_locks[camera_id]
 
+    def mode_of(self, camera_id: str) -> str:
+        return self.modes.get(camera_id) or "normal"
+
+    def _mode_override(self, camera_id: str, mode: str) -> dict:
+        """按演示模式返回该点位的配置覆盖（source / conf / imgsz）。只作用于 type: crowd 点位。"""
+        cam = self._get_cam(camera_id)
+        if cam.get("type") != "crowd":
+            return {}
+        spec = (self.config.get("crowd_modes") or {}).get(mode) or {}
+        out: dict[str, Any] = {}
+        for k in ("source", "conf", "imgsz"):
+            if k in spec and spec[k] is not None:
+                out[k] = spec[k]
+        if mode == "crush":
+            place = cam.get("place") or camera_id.split("-")[0]
+            cam_sources = spec.get("camera_sources") or {}
+            place_sources = spec.get("place_sources") or {}
+            src = cam_sources.get(camera_id) or place_sources.get(place) or place_sources.get("default")
+            if src:
+                out["source"] = src
+        return out
+
     def effective_cfg(self, camera_id: str) -> dict:
         cam = self._get_cam(camera_id)
-        base_crowding = merge_crowding(self.config.get("crowding_defaults"), cam.get("crowding"))
+        mode = self.mode_of(camera_id)
+        base = {**cam, **self._mode_override(camera_id, mode)}
+        base_crowding = merge_crowding(self.config.get("crowding_defaults"), base.get("crowding"))
         overrides = self.cache.get(camera_id) or {}
-        merged = apply_camera_override({**cam, "crowding": base_crowding,
+        merged = apply_camera_override({**base, "crowding": base_crowding,
                                         "confidence_thresholds": dict(self.config.get("confidence_thresholds") or {})},
                                        overrides)
         return merged
@@ -229,26 +262,97 @@ class AppState:
         default_conf = dict(DEFAULT_CONFIDENCE_THRESHOLDS)
         default_conf.update(self.config.get("confidence_thresholds") or {})
         default_conf.update(cam.get("confidence_thresholds") or {})
-        crowd, conf = resolve_params(base_crowding, default_conf, self.cache.get(camera_id))
+        overrides = self.cache.get(camera_id) or {}
+        crowd, conf = resolve_params(base_crowding, default_conf, overrides)
+        if cam.get("type") == "fire":
+            confidence_overrides = overrides.get("confidence_thresholds", {})
+            conf.update({k: float(v) for k, v in confidence_overrides.items() if k in LEVEL_ORDER})
         return {
             "camera_id": camera_id,
             "confidence_thresholds": conf,
             "crowding": {k: v for k, v in crowd.items() if k != "homography"},
             "notify": self.notify_frontend(camera_id),
-            "overrides": self.cache.get(camera_id) or {},
+            "overrides": overrides,
             "defaults": {"confidence_thresholds": default_conf, "crowding": base_crowding,
                          "notify": self.notify_frontend(camera_id)},
         }
 
     def detector(self, camera_id: str) -> CrowdDetector:
+        mode = self.mode_of(camera_id)
         with self._det_lock:
-            if camera_id not in self.detectors:
-                cam = self._get_cam(camera_id)
+            det = self.detectors.get(camera_id)
+            if det is None or self._detector_mode.get(camera_id) != mode:
                 merged = self.effective_cfg(camera_id)
-                self.detectors[camera_id] = CrowdDetector(merged, self.config,
-                                                          shared_models=self.shared_models,
-                                                          threshold_provider=self.cache.get)
-            return self.detectors[camera_id]
+                if merged.get("type") == "fire":
+                    det = FireDetector(merged, self.config, threshold_provider=self.cache.get)
+                elif merged.get("type") == "guard":
+                    det = GuardDetector(merged, self.config, shared_models=self.shared_models,
+                                        threshold_provider=self.cache.get)
+                else:
+                    det = CrowdDetector(merged, self.config,
+                                        shared_models=self.shared_models,
+                                        threshold_provider=self.cache.get)
+                self.detectors[camera_id] = det
+                self._detector_mode[camera_id] = mode
+            return det
+
+    def set_scenario(self, camera_id: str, mode: str) -> dict:
+        """切换人员密集演示模式（normal / crush）：换视频源、换检测参数、清空旧的预警状态。"""
+        mode = (mode or "normal").strip().lower()
+        allowed = set((self.config.get("crowd_modes") or {}).keys()) | {"normal"}
+        if mode not in allowed:
+            raise ValueError(f"unknown scenario: {mode} (allowed: {', '.join(sorted(allowed))})")
+        if self._get_cam(camera_id).get("type") != "crowd":
+            raise ValueError(f"scenario only applies to crowd cameras: {camera_id}")
+        with self._worker_lock:
+            old = self.modes.get(camera_id, "normal")
+            if old == mode:
+                return self.scenario_payload(camera_id)
+            self.modes[camera_id] = mode
+            # 停掉旧的后台线程（别 kill，只置标志），等它退出后新线程按新源启动
+            stop = self.worker_stops.pop(camera_id, None)
+            if stop is not None:
+                stop.set()
+            th = self.workers.get(camera_id)
+            if th is not None and th.is_alive():
+                th.join(timeout=1.5)
+            self.workers.pop(camera_id, None)
+            cap = self.capture.pop(camera_id, None)
+            if cap is not None:
+                cap.release()
+            with self._lock_for(camera_id):
+                self.detectors.pop(camera_id, None)
+                self._detector_mode.pop(camera_id, None)
+                cs = self.cameras[camera_id]
+                cs.last_result = None
+                cs.last_overlay = None
+                cs.last_raw_frame = None
+                cs.last_stick = None
+                cs.last_overlay_ts = 0.0
+                cs.last_ts = 0.0
+                cs.last_events = []
+                cs.frame_idx = 0
+                cs.alert_frames = 0
+                cs.alert_started_at = 0.0
+        return self.scenario_payload(camera_id)
+
+    def scenario_payload(self, camera_id: str) -> dict:
+        cam = self._get_cam(camera_id)
+        mode = self.mode_of(camera_id)
+        merged = self.effective_cfg(camera_id)
+        modes = {}
+        for name in (self.config.get("crowd_modes") or {}):
+            ov = self._mode_override(camera_id, name)
+            modes[name] = {"source": ov.get("source"), "conf": ov.get("conf"), "imgsz": ov.get("imgsz")}
+        return {
+            "camera_id": camera_id,
+            "name": cam.get("name", camera_id),
+            "mode": mode,
+            "source": merged.get("source"),
+            "conf": merged.get("conf"),
+            "imgsz": merged.get("imgsz"),
+            "modes": modes,
+        }
 
     # ---- 分析 ----
     def analyze_frame(self, camera_id: str, frame: Any, timestamp: float | None = None,
@@ -290,6 +394,21 @@ class AppState:
         lv = result.get("level", "none")
         raw = result.get("raw_level", lv)
         result["targets"] = self.targets_for(camera_id, lv if lv != "none" else raw)
+        if st.cfg.get("type") == "fire":
+            result["type"] = "fire"
+            result["has_alert"] = lv != "none"
+            result["grade"] = {"light": "轻", "medium": "中", "heavy": "重"}.get(lv)
+            result["count"] = 0
+            result["people"] = 0
+            result["spread_m"] = float(result.get("spread_ratio", 0.0))
+        elif st.cfg.get("type") == "guard":
+            result["type"] = "guard"
+            result["guard"] = result.get("guard") if lv != "none" else None
+            result["has_alert"] = lv != "none"
+            result["grade"] = {"light": "轻", "medium": "中", "heavy": "重"}.get(lv)
+            result["count"] = int(result.get("present", 0) or 0)
+            result["people"] = int(result.get("present", 0) or 0)
+            result["spread_m"] = 0.0
         result["level_text"] = LEVEL_TEXT.get(lv, lv)
         result["level_brief"] = LEVEL_BRIEF.get(lv, lv)
         result["level_short"] = LEVEL_SHORT.get(lv, lv)
@@ -320,7 +439,7 @@ class AppState:
             st.last_overlay_ts = time.time()
 
     def analyze_source_once(self, camera_id: str) -> dict:
-        cam = self._get_cam(camera_id)
+        cam = self.effective_cfg(camera_id)
         worker = self.workers.get(camera_id)
         if worker is not None and worker.is_alive():
             # 后台线程已在持续逐帧分析：直接返回最新结果，不重复推进视频
@@ -355,7 +474,7 @@ class AppState:
     # ---- 视频点位后台逐帧线程（MJPEG 画面与地图预警共用同一份结果） ----
     def ensure_worker(self, camera_id: str) -> bool:
         """启动该视频点位的后台逐帧分析线程；图片点位/源文件不存在返回 False。"""
-        cam = self._get_cam(camera_id)
+        cam = self.effective_cfg(camera_id)
         src = resolve_path(cam["source"])
         if src.suffix.lower() in IMAGE_EXTS or not src.is_file():
             return False
@@ -363,15 +482,18 @@ class AppState:
             th = self.workers.get(camera_id)
             if th is not None and th.is_alive():
                 return True
-            th = threading.Thread(target=self._worker_loop, args=(camera_id,),
+            stop = threading.Event()
+            self.worker_stops[camera_id] = stop
+            th = threading.Thread(target=self._worker_loop, args=(camera_id, stop),
                                   daemon=True, name=f"cam-{camera_id}")
             self.workers[camera_id] = th
             th.start()
             return True
 
-    def _worker_loop(self, camera_id: str) -> None:
-        cam = self._get_cam(camera_id)
+    def _worker_loop(self, camera_id: str, stop: threading.Event | None = None) -> None:
+        cam = self.effective_cfg(camera_id)
         src = resolve_path(cam["source"])
+        stop = stop or self._stop_workers
         stride = max(1, int(cam.get("stride", 1)))
         fps = float(cam.get("stream_fps", self.config.get("stream_fps", 10.0)) or 10.0)
         fps = max(1.0, min(30.0, fps))
@@ -379,10 +501,10 @@ class AppState:
         cap = cv2.VideoCapture(str(src))
         step = 0
         try:
-            while not self._stop_workers.is_set():
+            while not stop.is_set() and not self._stop_workers.is_set():
                 t0 = time.time()
                 if not cap.isOpened():
-                    self._stop_workers.wait(0.5)
+                    stop.wait(0.5)
                     cap = cv2.VideoCapture(str(src))
                     continue
                 ok, frame = cap.read()
@@ -393,14 +515,14 @@ class AppState:
                 if stride > 1 and step % stride != 0:
                     continue
                 with self._lock_for(camera_id):
-                    if self._stop_workers.is_set():
+                    if stop.is_set() or self._stop_workers.is_set():
                         break
                     result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time(),
                                                       render_stick=False)
                     self._store_overlay(camera_id, frame, result)
                 wait = interval - (time.time() - t0)
                 if wait > 0:
-                    self._stop_workers.wait(wait)
+                    stop.wait(wait)
         finally:
             cap.release()
 
@@ -411,16 +533,40 @@ class AppState:
         level = str(snap.get("level", "none"))
         raw = str(snap.get("raw_level", level))
         snap["thresholds"] = self.thresholds_payload(camera_id)["confidence_thresholds"]
+        is_fire = cs.cfg.get("type") == "fire"
+        if is_fire:
+            snap["type"] = "fire"
+            snap["frame_width"] = int(cs.last_raw_frame.shape[1]) if cs.last_raw_frame is not None else 0
+            snap["frame_height"] = int(cs.last_raw_frame.shape[0]) if cs.last_raw_frame is not None else 0
+            snap["level_text"] = {"none": "正常", "light": "轻度火情", "medium": "中度火情", "heavy": "重度火情"}.get(level, level)
+            snap["has_alert"] = level != "none"
+            snap["grade"] = {"light": "轻", "medium": "中", "heavy": "重"}.get(level)
+            snap["spread_m"] = float(snap.get("spread_ratio", 0.0))
         snap["notify"] = self.notify_frontend(camera_id)
-        snap["level_text"] = LEVEL_TEXT.get(level, level)
+        is_guard = cs.cfg.get("type") == "guard"
+        if is_guard:
+            behavior = snap.get("guard") or snap.get("behavior") or "normal"
+            snap["type"] = "guard"
+            snap["guard"] = None if behavior == "normal" else behavior
+            snap["behavior"] = behavior
+            snap["guard_label"] = GUARD_CN.get(behavior, behavior)
+            if "duration_sec" not in snap:
+                snap["duration_sec"] = 0.0
+        snap["level_text"] = ({"none": "正常", "light": "轻度火情", "medium": "中度火情", "heavy": "重度火情"}.get(level, level)
+                               if is_fire else {"none": "正常", "light": "轻度安保异常", "medium": "中度安保异常",
+                                                "heavy": "重度安保异常"}.get(level, level) if is_guard
+                               else LEVEL_TEXT.get(level, level))
         snap["level_brief"] = LEVEL_BRIEF.get(level, level)
         snap["level_short"] = LEVEL_SHORT.get(level, level)
         snap["raw_level_text"] = LEVEL_TEXT.get(raw, raw)
         snap["raw_level_brief"] = LEVEL_BRIEF.get(raw, raw)
         snap["has_alert"] = level != "none"
-        snap["grade"] = LEVEL_SHORT.get(level) if level != "none" else None
+        snap["grade"] = ({"light": "轻", "medium": "中", "heavy": "重"}.get(level)
+                         if is_fire else LEVEL_SHORT.get(level))
         snap["people"] = int(snap.get("count", 0) or 0)
         snap["targets"] = self.targets_for(camera_id, level)
+        snap["mode"] = self.mode_of(camera_id)
+        snap["source"] = self.effective_cfg(camera_id).get("source")
         # 事件摘要（去掉逐人框等大字段，避免 /status 轮询包过大）
         snap["events"] = [
             {k: ev.get(k) for k in ("camera_id", "camera_name", "type", "level", "level_text",
@@ -432,9 +578,12 @@ class AppState:
 
     def release(self) -> None:
         self._stop_workers.set()
+        for stop in self.worker_stops.values():
+            stop.set()
         for th in self.workers.values():
             th.join(timeout=1.0)
         self.workers.clear()
+        self.worker_stops.clear()
         for cap in self.capture.values():
             cap.release()
         self.capture.clear()
@@ -474,6 +623,10 @@ class ThresholdUpdate(BaseModel):
     conf: float | None = None
     pose_conf: float | None = None
 
+
+class ScenarioUpdate(BaseModel):
+    mode: str = Field(default="normal")
+
     def to_overrides(self) -> dict:
         ov: dict = {}
         if self.confidence_thresholds:
@@ -510,19 +663,44 @@ async def list_cameras():
     st = get_state()
     out = []
     for cid, cs in st.cameras.items():
-        src = resolve_path(cs.cfg.get("source", ""))
+        eff = st.effective_cfg(cid)
+        src = resolve_path(eff.get("source", ""))
         is_video = src.is_file() and src.suffix.lower() not in IMAGE_EXTS
         out.append({
             "id": cid,
             "name": cs.cfg.get("name", cid),
             "type": cs.cfg.get("type"),
-            "source": cs.cfg.get("source"),
+            "source": eff.get("source"),
+            "mode": st.mode_of(cid),
             "live": is_video,
             "stream": f"/api/crowd/cameras/{cid}/mjpeg",
             "frame": f"/api/crowd/cameras/{cid}/frame",
             "status": cs.snapshot(),
         })
     return {"cameras": out}
+
+
+@app.get("/api/crowd/cameras/{camera_id}/scenario")
+async def get_scenario(camera_id: str):
+    st = get_state()
+    if camera_id not in st.cameras:
+        raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
+    return st.scenario_payload(camera_id)
+
+
+@app.put("/api/crowd/cameras/{camera_id}/scenario")
+async def put_scenario(camera_id: str, body: ScenarioUpdate):
+    """人员密集演示模式切换：normal = crowd_gym_normal（正常不预警）；crush = 该点位对应的密集视频。"""
+    st = get_state()
+    if camera_id not in st.cameras:
+        raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
+    try:
+        payload = st.set_scenario(camera_id, body.mode)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    st.ensure_worker(camera_id)
+    payload["ok"] = True
+    return payload
 
 
 @app.get("/api/crowd/cameras/{camera_id}/thresholds")
@@ -551,6 +729,9 @@ async def put_thresholds(camera_id: str, body: ThresholdUpdate):
         base_conf = dict(DEFAULT_CONFIDENCE_THRESHOLDS)
         base_conf.update(st.config.get("confidence_thresholds") or {})
         base_conf.update(cam.get("confidence_thresholds") or {})
+        if cam.get("type") == "fire":
+            shared_fire_thresholds = st.config.get("confidence_thresholds") or {}
+            base_conf.update(shared_fire_thresholds)
         full_ov = dict(st.cache.get(camera_id) or {})
         for k, v in ov.items():
             if isinstance(v, dict) and isinstance(full_ov.get(k), dict):

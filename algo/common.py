@@ -89,7 +89,7 @@ class Event:
 
     camera_id: str
     camera_name: str
-    type: str            # crowd / climb / fire
+    type: str            # crowd / guard / fire
     level: str           # light / medium / heavy
     message: str
     timestamp: float = 0.0

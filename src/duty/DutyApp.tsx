@@ -8,6 +8,7 @@ import {
   facingLabel,
   guardLabel,
   kindLabel,
+  demoFireCamera,
   type GuardBehavior,
   type IncidentKind,
 } from './model'
@@ -21,15 +22,18 @@ import {
   type LiveIncident,
 } from './live'
 import {
+  CROWD_CAMERA_IDS,
   LIVE_CAMERA_IDS,
   fetchCrowdStatus,
   isLiveCamera,
   liveFrameUrl,
   liveStreamUrl,
   pushThresholds,
+  setCrowdScenario,
   statusHit,
   statusIncident,
   thresholdsFromStatus,
+  type CrowdScenario,
   type CrowdStatus,
   type LiveCameraId,
 } from './api'
@@ -40,7 +44,7 @@ export function DutyApp() {
   const [armed, setArmed] = useState<ArmedWatch[]>(() => {
     const startedAt = Date.now()
     return [
-      { cameraId: 'teach-south', kind: 'fire', sinceSeq: 0, startedAt },
+      { cameraId: 'fire-sample', kind: 'fire', sinceSeq: 0, startedAt },
       { cameraId: 'field-west', kind: 'crush', sinceSeq: 0, startedAt },
       { cameraId: 'gate-south', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
     ]
@@ -57,6 +61,8 @@ export function DutyApp() {
   const [liveStatus, setLiveStatus] = useState<Partial<Record<LiveCameraId, CrowdStatus>>>({})
   const thresholdsSynced = useRef(false)
   const pushTimer = useRef<number | null>(null)
+  /** 已同步给后端的人员密集演示模式（normal / crush），未变化不重复 PUT */
+  const scenarioRef = useRef<Partial<Record<LiveCameraId, CrowdScenario>>>({})
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -97,10 +103,23 @@ export function DutyApp() {
     }
   }, [])
 
+  // 模拟识别事件选了实时点位的人员踩踏：让后端把该点位切到密集视频（crush）；没选时保持 crowd_gym_normal（正常不预警）
+  useEffect(() => {
+    for (const id of CROWD_CAMERA_IDS) {
+      const mode: CrowdScenario = armed.some((watch) => watch.cameraId === id && watch.kind === 'crush')
+        ? 'crush'
+        : 'normal'
+      if (scenarioRef.current[id] === mode) continue
+      scenarioRef.current[id] = mode
+      void setCrowdScenario(id, mode)
+    }
+  }, [armed])
+
   // 首次拿到后端状态时，用后端的阈值/通知对象初始化前端滑块（两边显示一致）
   useEffect(() => {
     if (thresholdsSynced.current) return
-    const first = LIVE_CAMERA_IDS.map((id) => liveStatus[id]).find((item): item is CrowdStatus => Boolean(item))
+    const first = ([liveStatus['fire-sample'], ...LIVE_CAMERA_IDS.map((id) => liveStatus[id])]
+      .find((item): item is CrowdStatus => Boolean(item)))
     if (!first) return
     thresholdsSynced.current = true
     setThresholds((current) => thresholdsFromStatus(first, current))
@@ -123,15 +142,17 @@ export function DutyApp() {
   }
 
   const { frames, incidents } = useMemo(() => {
-    const simulated = ingestFrames(armed, seq, campusCameras, Date.now(), thresholds)
-    const liveFrames = new Map<string, CameraFrame>()
+    const allCameras = [...campusCameras, demoFireCamera]
+    const simulated = ingestFrames(armed, seq, allCameras, Date.now(), thresholds)
+    const liveFrames = new Map<LiveCameraId, CameraFrame>()
     const liveIncidents: LiveIncident[] = []
-    for (const camera of campusCameras) {
-      if (!isLiveCamera(camera.id)) continue
-      const status = liveStatus[camera.id]
+    for (const camera of allCameras) {
+      const cameraId = camera.id
+      if (!isLiveCamera(cameraId)) continue
+      const status = liveStatus[cameraId]
       const hit = statusHit(status)
-      liveFrames.set(camera.id, {
-        cameraId: camera.id,
+      liveFrames.set(cameraId, {
+        cameraId,
         seq,
         at: status && status.updated_at > 0 ? Math.round(status.updated_at * 1000) : Date.now(),
         recognition: hit,
@@ -139,7 +160,7 @@ export function DutyApp() {
       if (status && hit) liveIncidents.push(statusIncident(camera, status, hit))
     }
     return {
-      frames: simulated.frames.map((frame) => liveFrames.get(frame.cameraId) ?? frame),
+      frames: [...simulated.frames.filter((frame) => !isLiveCamera(frame.cameraId)), ...liveFrames.values()],
       incidents: [
         ...simulated.incidents.filter((item) => !isLiveCamera(item.cameraId)),
         ...liveIncidents,
@@ -161,7 +182,11 @@ export function DutyApp() {
   const openFeed = (cameraId: string) => {
     setSelectedCam(cameraId)
     if (isLiveCamera(cameraId)) {
-      openLive(cameraId)
+      if (cameraId === 'fire-sample') {
+        const incident = incidents.find((item) => item.cameraId === cameraId)
+        if (incident) setMonitor(incident)
+        else setFeedId(cameraId)
+      } else openLive(cameraId)
       return
     }
     const incident = incidents.find((item) => item.cameraId === cameraId)
@@ -235,9 +260,9 @@ export function DutyApp() {
           })}
         </div>
         <div className="duty-stats">
-          <b>{campusCameras.length}</b> 路在传
+          <b>{campusCameras.length + 1}</b> 路在传（含火情演示）
           <b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件
-          <span>已接收 {seq * campusCameras.length} 帧</span>
+          <span>已接收 {seq * (campusCameras.length + 1)} 帧</span>
         </div>
         <div className="duty-actions">
           <button type="button" onClick={() => setPanel('threshold')}>
@@ -298,7 +323,7 @@ export function DutyApp() {
       <div className="duty-body">
         <section className="stage">
           <RealMap
-            cameras={campusCameras}
+            cameras={[...campusCameras, demoFireCamera]}
             activeId={selectedCam}
             alertIds={incidents.map((item) => item.cameraId)}
             view={campusView}
@@ -343,7 +368,7 @@ export function DutyApp() {
         </button>
         {filmOpen ? (
           <footer className="film">
-            {campusCameras.map((camera) => {
+            {[...campusCameras, demoFireCamera].map((camera) => {
               const hit = frameOf(camera.id)?.recognition
               const live = isLiveCamera(camera.id)
               return (
@@ -531,7 +556,7 @@ function LiveFeed({
   status?: CrowdStatus
   onClose: () => void
 }) {
-  const camera = campusCameras.find((item) => item.id === cameraId)
+  const camera = [...campusCameras, demoFireCamera].find((item) => item.id === cameraId)
   const grade = status?.has_alert ? status.grade : null
   return (
     <div className="monitor">
@@ -573,15 +598,40 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
   }
   const clip = monitorFootage[incident.kind]
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [fireBox, setFireBox] = useState<[number, number, number, number] | null>(null)
+  const [fireConfidence, setFireConfidence] = useState(0)
+  const [videoSize, setVideoSize] = useState<[number, number]>([960, 510])
+
+  useEffect(() => {
+    if (incident.kind !== 'fire') return
+    let cancelled = false
+    let timer = 0
+    const poll = async () => {
+      try {
+        const response = await fetch('/api/crowd/cameras/fire-sample/status', { cache: 'no-store' })
+        if (response.ok) {
+          const status = await response.json()
+          if (!cancelled) {
+            setFireBox(status.box ?? null)
+            setFireConfidence(Number(status.confidence ?? 0))
+            if (status.frame_width && status.frame_height) setVideoSize([status.frame_width, status.frame_height])
+          }
+        }
+      } catch { /* status is also shown on the map when the API returns */ }
+      if (!cancelled) timer = window.setTimeout(poll, 500)
+    }
+    void poll()
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [incident.kind])
 
   useEffect(() => {
     const video = videoRef.current
-    if (!video || !clip.mp4) return
+    if (!video || !clip.sampleVideo) return
     const begin = () => {
       if (clip.startAt) video.currentTime = clip.startAt
       video.play().catch(() => undefined)
     }
-    video.src = clip.mp4
+    video.src = clip.sampleVideo
     video.addEventListener('loadedmetadata', begin, { once: true })
     return () => video.removeEventListener('loadedmetadata', begin)
   }, [clip])
@@ -598,8 +648,11 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
       </header>
       {clip.gif ? (
         <img src={clip.gif} alt={clip.title} decoding="sync" fetchPriority="high" />
-      ) : clip.mp4 ? (
-        <video ref={videoRef} controls autoPlay muted loop playsInline />
+      ) : clip.mp4 || clip.sampleVideo ? (
+        <div className="fire-demo-video">
+          <video ref={videoRef} controls autoPlay muted loop playsInline src={clip.sampleVideo} onLoadedMetadata={(event) => setVideoSize([event.currentTarget.videoWidth, event.currentTarget.videoHeight])} />
+          {fireBox ? <div className="fire-demo-box" style={{ left: `${fireBox[0] / videoSize[0] * 100}%`, top: `${fireBox[1] / videoSize[1] * 100}%`, width: `${(fireBox[2]-fireBox[0]) / videoSize[0] * 100}%`, height: `${(fireBox[3]-fireBox[1]) / videoSize[1] * 100}%` }}><b>疑似火源 · {Math.round(fireConfidence * 100)}%</b></div> : null}
+        </div>
       ) : (
         <p className="monitor-miss">
           这段画面不能嵌进来播。
@@ -609,10 +662,8 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
         </p>
       )}
       <p>
-        公开画面，用来对照这一类事件，不是永联校区此刻的信号。{clip.detail}{' '}
-        <a href={clip.href} target="_blank" rel="noreferrer">
-          出处
-        </a>
+        {clip.source === 'local-demo' || !clip.href ? clip.detail : <>公开画面，用来对照这一类事件，不是永联校区此刻的信号。{clip.detail}{' '}
+          <a href={clip.href} target="_blank" rel="noreferrer">出处</a></>}
       </p>
     </div>
   )

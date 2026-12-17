@@ -81,6 +81,13 @@ export const campusCameras: CameraDef[] = campusPlaces.flatMap((place) =>
   })),
 )
 
+// 可见光火情样例视频点位，暂代未接入的红外/实时火源监控。
+export const demoFireCamera: CameraDef = {
+  id: 'fire-sample', placeId: 'teach', facing: 'south',
+  name: '火情演示 · 可见光样例', place: '教学楼中庭',
+  lng: 120.70662, lat: 31.84992,
+}
+
 export const campusView = { lng: 120.7065, lat: 31.84982, zoom: 18 }
 
 export const campusFacts = [
