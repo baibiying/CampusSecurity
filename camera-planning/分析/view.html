@@ -1,0 +1,258 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>永联校区 · AI 摄像头选址分析</title>
+<style>
+*{box-sizing:border-box}body,button,select{font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#153c3d}
+body,h1,h2,h3,p,figure{margin:0}body{background:#edf2ef;--teal:#00695d;--muted:#516e6b;--rule:#dce7e4;--orange:#ac4917}
+button,a,select{cursor:pointer;font-weight:500}button,a{background:white;border:1px solid var(--rule);border-radius:8px;padding:7px 11px;white-space:nowrap;text-decoration:none;color:inherit}button:hover,a:hover{background:#e4f1eb;color:var(--teal)}:focus-visible{outline:3px solid #faad48}
+header,.row,.group,.flex,.facts,.label,.item,.numbers,nav{display:flex;align-items:center;gap:10px}.row,nav{justify-content:space-between}
+header{background:white;border-bottom:1px solid var(--rule);padding:13px 24px;gap:14px;min-height:76px}
+h1{font-size:21px;letter-spacing:.3px}header svg{width:44px;height:44px}header .flex{margin-left:auto}small,.muted{color:var(--muted);font-size:13px}b{font-weight:600}strong{font-weight:650}
+.tag{padding:4px 8px;color:#94531c;font-size:12px;background:#fff3de;border-radius:5px;white-space:nowrap}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(371px,31vw,470px);height:calc(100dvh - 79px);min-height:680px}
+.left{display:flex;flex-direction:column;min-width:0;min-height:0}
+#map{position:relative;overflow:hidden;background:#d9d9d7;flex:1;isolation:isolate}
+#drag{position:absolute;inset:0;cursor:grab;touch-action:none}#drag:active{cursor:grabbing}
+#sheet{position:absolute;left:50%;top:50%;aspect-ratio:1/.737;transform-origin:center;pointer-events:none;user-select:none}
+#sheet>*{position:absolute;inset:0;width:100%;height:100%}
+#pins button,#pins span{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;box-shadow:0 2px 7px #173a3b47;background:#125451;color:white;font-weight:600;border:2px solid white;border-radius:25px;padding:4px 10px;line-height:1.3;font-size:13px;white-space:nowrap}
+#pins button.active,#pins button:hover{background:#bf4f1f;z-index:2}#pins span{background:#ffffffed;color:#153836;pointer-events:none;border-radius:6px;font-weight:500}
+nav{position:absolute;top:16px;left:18px;right:18px;pointer-events:none;z-index:3}nav>*{pointer-events:all}
+.group,#zoom,#tip{gap:3px;padding:4px;background:#fffffff5;box-shadow:0 2px 12px #2f414712;border-radius:9px}
+.group button{border:none;border-radius:6px;padding:6px 12px;background:transparent;flex:1}.group button.sel{background:var(--teal);color:white}.group button:not(.sel):hover{background:#ddece6}
+#zoom,#tip{position:absolute;bottom:15px}#zoom{right:18px}#tip{left:18px;font-size:12px;padding:9px 13px;color:#315554}
+#zoom button{min-width:35px;border:none;padding:4px 8px}#tip i,.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:0}
+#summary{background:#fff;padding:15px 20px 18px;border-top:1px solid var(--rule)}#overall{font-size:14px}#target{border:1px solid #c9ddd7;border-radius:6px;background:white;padding:4px 5px;margin-left:4px;color:var(--teal);font-weight:600}
+#zones{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}
+#zones button{border-radius:10px;text-align:left;padding:10px 12px;font-variant-numeric:tabular-nums;white-space:normal}
+#zones .sel{border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal);background:#f1f9f6}
+#zones small{font-size:12px}#zones strong{font-size:22px;color:var(--teal)}
+#zones .row{gap:4px;flex-wrap:wrap}#zones .id{font-size:11px;color:#577370;letter-spacing:.5px;margin-right:5px}
+.bad,#zones .bad{color:var(--orange)}
+aside{background:white;padding:22px 23px;overflow:auto;border-left:1px solid var(--rule);min-width:0;scrollbar-width:thin}
+h2{font-size:21px;letter-spacing:.3px}h3{font-size:15px}
+#where{color:var(--teal);font-size:14px}
+#rec{background:#edf7f2;border-radius:10px;padding:12px 14px;line-height:1.7;font-size:14px;margin:12px 0}
+#rec.caution{background:#fff3e5}#rec b{color:var(--teal)}#rec.caution b{color:var(--orange)}
+#options{display:grid;gap:2px;margin:6px -6px 10px}
+.item{width:100%;justify-content:space-between;border:1px solid transparent;text-align:left;font-size:13px;padding:5px 7px;gap:8px;font-variant-numeric:tabular-nums}
+.item .bar{height:7px;background:#e9efec;flex:1;overflow:hidden;border-radius:4px}.bar i{display:block;height:100%;background:#8eaca9;border-radius:4px}
+.item.sel{border-color:#abd4c8;background:#f3faf7;color:#005c51}.item.sel i{background:#078b72}.item .opt{width:87px}.item strong{text-align:right;min-width:47px}
+#options em{font-style:normal;font-size:10px;background:#0b7060;color:white;border-radius:4px;padding:1px 4px;margin-left:5px}
+hr{border:0;border-top:1px solid var(--rule);margin:15px 0}
+#area{display:block;width:100%;height:86px;border-radius:6px;margin:9px auto 7px;image-rendering:pixelated;background:#edf2f0}
+.legend{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:12px;line-height:1.4;color:#44605d}.legend i{width:9px;height:9px}
+#explain{font-size:13px;color:#3c5c58;margin-top:8px;line-height:1.65}
+#lens{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:9px;margin:10px 0}
+#lens button{white-space:normal;padding:0;overflow:hidden;border-radius:8px;text-align:left}
+#lens img{width:100%;display:block;aspect-ratio:16/9}#lens span{display:block;padding:6px 8px;font-size:12px;line-height:1.55}
+#check{font-size:13px;line-height:1.7;color:#466560}
+.link{border:0;color:var(--teal);background:none;font-size:13px;padding:3px 1px}
+dialog{max-width:min(94vw,800px);width:94vw;border:none;border-radius:15px;padding:26px;color:inherit;line-height:1.7}dialog::backdrop{background:#0f2424aa}
+dialog p{margin:10px 0;color:#365753}dialog h3{margin-top:12px}dialog a{background:none;color:#007665;padding:0;border:none;text-decoration:underline}
+#detail{max-width:min(96vw,1010px)}#big{display:block;width:100%;border-radius:8px;margin:12px 0 4px}#dots{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;margin:15px 0}
+td,th{padding:9px;border-bottom:1px solid var(--rule)}th{background:#f0f6f3;font-weight:600}td:first-child,th:first-child{text-align:left}
+#table{overflow-x:auto}.bubble{background:#e6f4ed;padding:5px 9px;border-radius:7px;color:#086254;font-size:12px}
+@media(max-width:1160px){#zones button{padding:8px}#zones strong{font-size:18px}#zones small{font-size:11px}#zones .id{display:none}#summary{padding:12px}aside{padding:15px}nav{left:10px;right:10px}.group button{padding:6px 8px}}
+@media(max-width:960px){main{display:block;height:auto}#map{flex:auto;height:clamp(390px,70vw,700px)}header{padding:11px 14px;gap:10px}header .tag{display:none}header svg{width:36px}h1{font-size:18px}aside{padding:22px;overflow:visible;border-top:1px solid var(--rule);display:grid;grid-template-columns:1fr 1fr;gap:22px}#zones .id{display:inline}#summary{padding:15px 18px}aside .sep{display:none}}
+@media(max-width:660px){header{flex-wrap:wrap;gap:5px 9px}header .flex{width:100%;margin:3px 0 0;gap:6px}header .flex button{flex:1;font-size:13px;padding:6px}#map{height:clamp(363px,92vw,485px)}aside{display:block;padding:16px}#summary{padding:12px}#summary>.row{flex-wrap:wrap;gap:5px}#zones{grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}#zones button{padding:6px 10px}#zones strong{font-size:17px}#zones .id{display:none}nav{top:10px;gap:2px;flex-wrap:wrap}.group button{padding:5px 7px;font-size:12px}.group{padding:3px;gap:1px}#pins button,#pins span{font-size:10px;padding:3px 5px}#zoom,#tip{bottom:9px}#tip{max-width:57%;left:9px;padding:6px 7px;font-size:11px}#zoom{right:9px}#zoom button{font-size:13px;min-width:22px;padding:3px 7px}#overall{font-size:13px}#overall b{font-size:14px}.label{font-size:12px}#target{font-size:13px}dialog{padding:16px}aside .sep{display:block}#detail h2{font-size:17px}}
+</style>
+<header><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#086d60"/><path d="m8 17 16-8 16 8-16 8zM8 24l16 8 16-8M8 31l16 8 16-8" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg><div><h1>永联校区 · AI 摄像头选址</h1><small>南丰小学　/　四处选区 · 离线模拟</small></div><span class="tag">概念模型 · 待实测</span>
+<div class="flex"><button id="showReport">方案汇总</button><button id="how">分析依据</button><button id="download">导出明细 ↓</button></div></header>
+<main>
+<div class="left"><div id="map"><div id="drag"></div>
+<div id="sheet"><img alt="按公开影像复原的模拟校园" id="scene"><svg viewBox="0 0 1000 737" id="overlay"></svg><div id="pins"></div></div>
+<nav><div class="group" id="views"><button>入口侧</button><button>庭院侧</button><button>正俯视</button></div><div class="group" id="modes"><button>覆盖</button><button>建筑</button><button>净图</button></div></nav>
+<div id="tip"></div><div id="zoom"><button id="less" aria-label="缩小">−</button><button id="reset">复位</button><button id="more" aria-label="放大">＋</button></div></div>
+<div id="summary"><div class="row"><div id="overall"></div><label class="label">分区目标<select id="target" aria-label="模拟分区达标线"><option>70%</option><option>75%</option><option>80%</option><option>85%</option><option selected>90%</option><option>95%</option><option>98%</option></select></label></div><div id="zones"></div></div>
+</div>
+<aside id="side">
+<div><div class="row"><h2 id="title"></h2><button class="link" id="focus">定位区域 ⌖</button></div>
+<div id="rec"></div><div class="row"><h3>同一区域 · 方案对比</h3><small>稳定覆盖率</small></div>
+<div id="options"></div></div>
+<div><hr class="sep"><div class="row"><h3 id="miniTitle"></h3><small id="gridNum"></small></div><canvas id="area" role="img" aria-label="该区域逐点覆盖示意图"></canvas>
+<div id="legend" class="legend"></div><p id="explain"></p><hr>
+<div class="row"><h3>镜头模拟</h3><small>点击放大　↗</small></div><div id="lens"></div><p id="check"></p></div>
+</aside></main>
+<dialog id="report"><div class="row"><h2>分区试拍方案</h2><button onclick="this.closest('dialog').close()">关闭</button></div><p id="reportText"></p><div id="table"></div><p id="total"></p><small>各区只统计分配给本区的镜头。双机覆盖取并集，不重复计数。各区分别选型，未计算跨区共用。结果不等同于全校设备采购数量。</small></dialog>
+<dialog id="detail"><div class="row"><h2 id="caption"></h2><button onclick="this.closest('dialog').close()">关闭</button></div><div style="position:relative"><img id="big" alt="三维模型模拟画面"><canvas id="dots"></canvas></div><div class="row" style="margin:3px 0 9px"><label><input type="checkbox" id="showdots" checked> 叠加采样点</label><small>绿色稳定覆盖 · 黄色细节不足 · 紫色角度敏感</small></div><div class="row"><span id="detailText"></span><button id="next">切换镜头</button></div></dialog>
+<dialog id="methods"><div class="row"><h2>分析依据与适用范围</h2><button onclick="this.closest('dialog').close()">关闭</button></div>
+<h3>01　哪些地方参与计算</h3><p>这是一份离线模拟。四个矩形来自演示选区，按 0.5 米间隔，在模型标高 1.5 米处检查 8,664 个等面积采样点。没有接入监控视频，也未分析个人。底图参考<a href="https://www.google.com/maps/@31.8513236,120.7007869,421m/data=!3m1!1e3" target="_blank" rel="noopener">公开卫星影像</a>重建，校名见<a href="https://www.zjg.gov.cn/zjgszwz/jyzxjyj/202409/3e1d0b22237d4a09924f560d61e44556.shtml" target="_blank" rel="noopener">教育局名录</a>。楼高、绿化、安装条件和边界未实测。</p>
+<h3>02　一个点怎么算稳定覆盖</h3><p>先看点是否在画面内，再用 Blender 的建筑、立柱和树冠网格检查遮挡。假设设备为 1920 × 1080，镜头焦距折算成像素后除以斜距，估计每米像素数。至少达到 40 像素/米，并在水平和下倾各偏移 −2°、0°、+2° 的九种组合中都通过，才计入稳定覆盖。画面只渲染中心角度。预览图分辨率不用于计算。</p>
+<p>40 像素/米、角度误差和分区目标都是可替换的演示参数，不能用来证明识别准确率。镜头畸变、照度、雨雾、人流与真实禁拍边界均待现场检查。朝向只用于比较公共通行区。</p>
+<h3>03　AI 如何参与</h3><p id="audit"></p><p>切换分区目标时，页面按原 A、原 B、A 点调镜、可换位的单机、双机的顺序，选择首个通过的方案。原位调镜可能需要变焦或更换镜头。若都不通过，展示最高结果并标记复核。切换方案只改变预览，不会改动下方汇总。这里的 A、B 都是示例。</p>
+</dialog>
+<script>
+const result=__ANALYSIS__,pictures=__PHOTOS__,proj=__PROJ__;
+const $=s=>document.getElementById(s),zs=result.zones,all=['A','B','tune','main','pair'],title={A:'原 A',B:'原 B',tune:'A 点调镜',main:'单机择优',pair:'双机组合'};
+const color=['#008c77','#b8c5cd','#c66c39','#a34936','#e6b13c','#9c87b9','#236090'];
+const names=['稳定覆盖','画幅外','绿化遮挡','其他遮挡','细节不足','角度敏感','两台都覆盖'];
+const pc=(n,d)=>(100*n/d).toFixed(1)+'%',num=n=>n.toLocaleString('en-US'),target=()=>parseInt($('target').value);
+const count=(z,k)=>k==='pair'?z.union:z.choices[k].counts[0],rate=(z,k)=>pc(count(z,k),z.n),pass=(z,k)=>100*count(z,k)>=target()*z.n;
+const pick=z=>all.find(k=>pass(z,k))||'pair',cams=k=>k==='pair'?['first','add']:[k],need=z=>Math.max(0,Math.ceil(target()*z.n/100)-z.union);
+const state=(z,k)=> k==='pair' ? Array.from(z.choices.first.map,(v,i)=>v==='0'?(z.choices.add.map[i]==='0'?6:0):(z.choices.add.map[i]==='0'?0:1)):Array.from(z.choices[k].map,Number);
+let selected=0,active=pick(zs[0]),key='a',mode=0,scale=1,dx=0,dy=0,down=null;
+const drag=$('drag'),sheet=$('sheet'),stage=$('map');
+function project([x,y,z]){const [o,X,Y,Z]=proj[key];return o.map((v,i)=>v+((X[i]-v)*x+(Y[i]-v)*y+(Z[i]-v)*z)/100)}
+function point(p){let [x,y]=project(p);return [x*1000,y*737]}
+function fit(){
+ const w=drag.clientWidth,h=drag.clientHeight;
+ const b=Math.min(w*1.04,(h-50)/.737), width=b*scale;
+ dx=Math.max(-width*.48,Math.min(width*.48,dx));dy=Math.max(-width*.36,Math.min(width*.36,dy));
+ sheet.style.width=width+'px';sheet.style.transform='translate(calc(-50% + '+dx+'px),calc(-50% + '+dy+'px))'
+}
+function reset(){scale=1;dx=dy=0;fit()}
+function zoom(f){let z=Math.max(.72,Math.min(7,scale*f));dx*=z/scale;dy*=z/scale;scale=z;fit();map()}
+drag.onpointerdown=e=>{drag.setPointerCapture(e.pointerId);down=[e.clientX-dx,e.clientY-dy]};
+drag.onpointermove=e=>{if(down){dx=e.clientX-down[0];dy=e.clientY-down[1];fit()}};drag.onpointerup=drag.onpointercancel=()=>down=null;
+drag.onwheel=e=>{e.preventDefault();zoom(Math.exp(-.001*e.deltaY))};
+$('more').onclick=()=>zoom(1.33);$('less').onclick=()=>zoom(.75);$('reset').onclick=()=>{reset();map()};window.onresize=()=>{fit();map()};
+function group(id,fn){Array.from($(id).children).forEach((el,i)=>el.onclick=()=>{fn(i);reset();map()})}
+function highlight(id,k){Array.from($(id).children).forEach((el,i)=>{el.classList.toggle('sel',i===k);el.setAttribute('aria-pressed',String(i===k))})}
+group('views',i=>key='abc'[i]);group('modes',i=>mode=i)
+function focusZone(){
+ key='c';mode=0;scale=stage.clientWidth<540?4:4.9;dx=dy=0;fit()
+ let [x,y,X,Y]=zs[selected].rect,[a,b]=project([(x+X)/2,(y+Y)/2,1.5])
+ dx=(.5-a)*sheet.clientWidth;dy=(.5-b)*sheet.clientHeight;fit();map()
+}
+$('focus').onclick=focusZone
+const labels=[['入口广场',146,24,1],['圆顶建筑',72,25,23],['教学楼群',28,73,20],['蓝顶建筑',29,179,18],['运动场',127,126,1],['邻近建筑',93,-30,14]];
+const dots=(c,t)=>'<i style="background:'+c+'"></i>'+t
+function map(){
+ const el=$('scene');if(el.dataset.key!==key){el.dataset.key=key;el.src=pictures[key]}
+ highlight('views','abc'.indexOf(key));highlight('modes',mode);
+ $('pins').replaceChildren();$('overlay').replaceChildren()
+ $('tip').innerHTML=mode===0?dots('#008c77','稳定')+'　'+dots('#236090','重叠')+'　'+dots('#bf6632','未达标'):mode===1?'建筑用途与边界待核':'卫星影像参考 · 概念复原'
+ function pin(p,text,i){
+  const [x,y]=project(p),t=document.createElement(i==null?'span':'button')
+  t.style.left=x*100+'%';t.style.top=y*100+'%';t.textContent=text
+  if(i!=null){t.classList.toggle('active',i===selected);t.onclick=()=>selectZone(i);t.title=zs[i].name}
+  $('pins').append(t)
+ }
+ if(mode===2)return
+ if(mode===1){labels.forEach(([text,...p])=>pin(p,text));return}
+ const size=Math.min(1.6,Math.max(.22,1020/sheet.clientWidth));let markup='<defs><marker id="arr" viewBox="0 0 10 10" markerWidth="4" markerHeight="4" refX="9" refY="5" orient="auto"><path fill="#d5521a" d="M0 0 L10 5 0 10z"/></marker></defs>';
+ const anchors=[[139,-14,5],[112,92,4],[55,165,16],[26,28,18]];
+ zs.forEach((z,i)=>{
+  const k=i===selected?active:pick(z),[x,y,X,Y]=z.rect,[w,h]=z.grid,grid=state(z,k);
+  const a=point([x,Y,1.5]),u=point([X,Y,1.5]),v=point([x,y,1.5]);
+  const matrix=[(u[0]-a[0])/w,(u[1]-a[1])/w,(v[0]-a[0])/h,(v[1]-a[1])/h,...a]
+  markup+='<g transform="matrix('+matrix.join(' ')+')" opacity="'+(i===selected?.93:.72)+'">';
+  const rect=(r,b,l,h,c)=>'<rect x="'+r+'" y="'+b+'" width="'+l+'" height="'+h+'" fill="'+c+'"/>'
+  markup+=rect(0,0,w,h,'#cf6738')
+  for(let r=0;r<h;r++)for(let c=0;c<w;){
+   let val=grid[r*w+c],end=c+1;while(end<w&&grid[r*w+end]===val)end++
+   if(val===0||val===6)markup+=rect(c,r,end-c,1.03,color[val]);c=end
+  }
+  markup+='<rect width="'+w+'" height="'+h+'" fill="none" stroke="white" stroke-width="'+(i===selected?1.9:1)+'" vector-effect="non-scaling-stroke"/></g>'
+  const center=point([(x+X)/2,(y+Y)/2,1.5]),p=point(anchors[i])
+  markup+='<path d="M'+center+'L'+p+'" fill="none" stroke="#124c48" stroke-width="1.8" stroke-dasharray="3 2"/>'
+  pin(anchors[i],'P'+(i+1),i)
+ })
+ const z=zs[selected]
+ cams(active).forEach((k,j)=>{
+  const [a,b]=z.choices[k].cam,p=point(a),q=point(b)
+  markup+='<path d="M'+p+'L'+q+'" stroke="white" stroke-width="'+(5*size)+'"/><path d="M'+p+'L'+q+'" stroke="#d5521a" marker-end="url(#arr)" stroke-width="'+(2.8*size)+'"/><circle cx="'+p[0]+'" cy="'+p[1]+'" r="'+(9*size)+'" fill="#c34e21" stroke="white" stroke-width="'+(2*size)+'"/><text x="'+p[0]+'" y="'+(p[1]+3.8*size)+'" font-size="'+(11*size)+'" font-weight="bold" fill="white" text-anchor="middle">'+(j+1)+'</text>'
+ })
+ $('overlay').innerHTML=markup
+}
+$('scene').onload=()=>{const ctx=document.createElement('canvas').getContext('2d');ctx.drawImage($('scene'),0,0,8,8,0,0,1,1);stage.style.background='rgb('+[...ctx.getImageData(0,0,1,1).data.slice(0,3)].join(',')+')'}
+function drawGrid(z,k){
+ const [nx,ny]=z.grid,rotate=ny>nx,pair=k==='pair',s=state(z,k),c=$('area')
+ c.width=rotate?ny:nx;c.height=rotate?nx:ny;
+ let ctx=c.getContext('2d'),buckets=Array(7).fill(0)
+ s.forEach((v,i)=>{const x=i%nx,y=Math.floor(i/nx);ctx.fillStyle=color[v];buckets[v]++;ctx.fillRect(rotate?ny-y-1:x,rotate?x:y,1,1)})
+ const order=pair?[0,6,1]:[0,1,2,3,4,5]
+ $('legend').innerHTML=order.filter(i=>buckets[i]>0).map(i=>'<span>'+dots(color[i],(pair?['仅一台','未达标'][i]||'两台都覆盖':names[i])+' '+num(buckets[i]))+'</span>').join('')
+ $('miniTitle').textContent=title[k]+' · 采样点分布'
+ $('gridNum').textContent=num(count(z,k))+' / '+num(z.n)+' 点'
+ c.title='局部采样网格，拉伸展示。'+(rotate?'正俯视图下端对应左侧。':'正俯视图左端对应左侧。')
+ let missing=z.n-count(z,k),text
+ if(pair){
+  text='两台去重后比最佳单机多覆盖 '+num(z.union-count(z,'main'))+' 点。'+(missing?'仍有 '+num(missing)+' 点未稳定覆盖。':'本选区所有采样点均通过。')
+ }else{
+  const top=buckets.slice(1,6).indexOf(Math.max(...buckets.slice(1,6)))+1
+  const reasons=['','超出镜头画幅','被树木或绿化遮挡','被建筑、立柱等遮挡','能看见，但每米像素数偏低','随角度偏差移出画幅']
+  text=missing?'主要限制是'+names[top]+'，有 '+num(buckets[top])+' 点'+reasons[top]+'。':'本选区所有采样点均通过。'
+ }
+ const base=pair?z:z.choices[k]
+ $('explain').textContent=text+'按设定角度为 '+pc(base.nominal,z.n)+'，计入 ±2° 偏差后为 '+rate(z,k)+'。'
+}
+function action(z,k){
+ if(!pass(z,k))return '双机待复核'
+ return ({A:'保留 A',B:'改用 B',tune:'原位调镜',main:'单机择优',pair:'双机试拍'})[k]
+}
+function advice(z){
+ const k=pick(z),p=z.choices.tune,delta=count(z,'main')-count(z,'tune')
+ const why=(!pass(z,k)?'最好的双机方案仍差 '+num(need(z))+' 个点达到目标。先复核现场遮挡和选区边界，再决定是否补点。':
+ k==='pair'?'单机最高 '+rate(z,'main')+'。两台配合可达 '+rate(z,'pair')+'，比最佳单机多覆盖 '+num(z.union-count(z,'main'))+' 点。':
+ k==='tune'?'保留 A 点，水平视角调至 '+p.cam[2]+'°，下倾 '+p.pitch+'°。'+(delta?'改用最佳单机仅多 '+delta+' 点。':'已达到单机最高覆盖率。'):
+ k==='main'?'原位调镜仅 '+rate(z,'tune')+'，更换位置后可达 '+rate(z,'main')+'，先试一台。':'原方案已达到分区目标，可先现场核对。')
+ $('rec').classList.toggle('caution',!pass(z,k))
+ $('rec').innerHTML='<b>'+action(z,k)+'　</b>'+why
+}
+function lensKey(k,i){return (k==='A'?'P':k==='B'?'T':k)+(i+1)}
+function params(c){return c.cam[0][2]+' m　水平 '+c.cam[2]+'°　下倾 '+c.pitch+'°'}
+let bigIndex=0
+function overlaySamples(z,c){
+ const canvas=$('dots'),ctx=canvas.getContext('2d'),[w,h]=z.grid,[x,y,X,Y]=z.rect
+ canvas.width=1920;canvas.height=1080
+ const a=c.cam[0],f=960/Math.tan(c.cam[2]*Math.PI/360),az=c.yaw*Math.PI/180,t=c.pitch*Math.PI/180
+ Array.from(c.map).forEach((s,i)=>{
+  if(!'045'.includes(s))return
+  const u=x+(i%w+.5)*result.step-a[0],v=Y-(Math.floor(i/w)+.5)*result.step-a[1],dz=result.sampleZ-a[2]
+  const run=Math.cos(az)*u+Math.sin(az)*v,side=Math.sin(az)*u-Math.cos(az)*v,z1=run*Math.cos(t)-dz*Math.sin(t)
+  if(z1<=0)return
+  const px=960+f*side/z1,py=540-f*(run*Math.sin(t)+dz*Math.cos(t))/z1
+  ctx.fillStyle=({0:'#0eddaa',4:'#ffbc32',5:'#cf8aff'})[s]
+  ctx.strokeStyle='rgba(12,45,42,.62)';ctx.lineWidth=.95;ctx.beginPath();ctx.arc(px,py,Math.min(6,Math.max(2.2,110/z1)),0,Math.PI*2);ctx.fill();ctx.stroke()
+ })
+}
+$('showdots').onchange=()=>$('dots').hidden=!$('showdots').checked
+function big(j){
+ const z=zs[selected],cs=cams(active),k=cs[j],c=z.choices[k];bigIndex=j
+ $('big').src=pictures[lensKey(k,selected)];overlaySamples(z,c)
+ $('caption').textContent=z.name+' · '+title[active]+(cs.length>1?' '+(j+1):'')
+ $('detailText').textContent=params(c)+'　/　单独覆盖 '+rate(z,k)+'　·　模拟画面'
+ $('next').hidden=cs.length===1
+ if(!$('detail').open)$('detail').showModal()
+}
+$('next').onclick=()=>big(1-bigIndex)
+function side(){
+ const z=zs[selected],k=active;
+ $('title').textContent='P'+(selected+1)+'　'+z.name;advice(z)
+ $('options').innerHTML=all.map(a=>'<button class="item '+(k===a?'sel':'')+'" aria-pressed="'+(k===a)+'"><span class="opt">'+title[a]+(a===pick(z)?'<em>'+(pass(z,a)?'荐':'核')+'</em>':'')+'</span><span class="bar"><i style="width:'+rate(z,a)+'"></i></span><strong>'+rate(z,a)+'</strong></button>').join('')
+ Array.from($('options').children).forEach((btn,i)=>btn.onclick=()=>{active=all[i];mode=0;map();side()})
+ drawGrid(z,k)
+ $('lens').innerHTML=cams(k).map((a,j)=>'<button><img src="'+pictures[lensKey(a,selected)]+'" alt="'+z.name+title[k]+'模拟画面"><span><b>镜头 '+(j+1)+'</b>　'+rate(z,a)+'<br>'+params(z.choices[a])+'</span></button>').join('')
+ Array.from($('lens').children).forEach((e,j)=>e.onclick=()=>big(j))
+ $('check').textContent='现场核对　'+z.check
+}
+function update(){
+ let total=0,n=0,passed=0,goal=0,base=0
+ $('zones').innerHTML=zs.map((z,i)=>{
+  let k=pick(z),ok=pass(z,k),units=cams(k).length
+  total+=units;passed+=ok;n+=z.n;goal+=count(z,k);base+=count(z,'A')
+  return '<button class="'+(i===selected?'sel':'')+'" aria-pressed="'+(i===selected)+'"><div><span class="id">P'+(i+1)+'</span>'+z.name+'</div><div class="row"><strong class="'+(ok?'':'bad')+'">'+rate(z,k)+'</strong><small>'+units+' 台</small></div><small class="'+(ok?'':'bad')+'">'+action(z,k)+'</small></button>'
+ }).join('')
+ Array.from($('zones').children).forEach((e,i)=>e.onclick=()=>selectZone(i))
+ $('overall').innerHTML='<b>模拟试拍 '+total+' 台</b>　'+passed+' / 4 区达标　<span class="muted">合计 '+pc(goal,n)+'</span>'
+ $('reportText').textContent='每区目标 '+target()+'%。按当前条件，四处合计试拍 '+total+' 台，'+passed+' 个区域达到目标。'
+ $('table').innerHTML='<table><thead><tr><th>区域</th><th>原 A</th><th>原位调镜</th><th>最佳单机</th><th>双机</th><th>建议</th><th>台数</th></tr></thead><tbody>'+zs.map(z=>'<tr><td>'+z.name+'</td>'+['A','tune','main','pair'].map(k=>'<td>'+rate(z,k)+'</td>').join('')+'<td class="'+(pass(z,pick(z))?'':'bad')+'">'+action(z,pick(z))+'</td><td>'+cams(pick(z)).length+'</td></tr>').join('')+'</tbody></table>'
+ $('total').textContent='按等面积采样点合计，原 A 共 '+num(base)+' 点通过（'+pc(base,n)+'），试拍方案共 '+num(goal)+' / '+num(n)+' 点通过（'+pc(goal,n)+'）。未稳定覆盖 '+num(n-goal)+' 点。'
+ map();side()
+}
+function selectZone(i){selected=i;active=pick(zs[i]);mode=0;reset();update();$('side').scrollTop=0}
+$('target').onchange=()=>selectZone(selected)
+$('showReport').onclick=()=>$('report').showModal()
+$('how').onclick=()=>$('methods').showModal()
+$('audit').textContent='每区选 6 个假设安装点。每轮用 400 组模拟样本训练极端随机树回归模型（Extra Trees），预测哪组角度和视角值得优先检查。随后在 '+num(zs.reduce((a,z)=>a+z.audit[0].total,0))+' 组离散单机参数和原 A、B 中全部复算，按两台去重后的覆盖点数比较异位组合。模型初筛在 '+zs.filter(z=>z.audit[0].fallback).length+' 个区域错过最佳单机，页面使用复算结果。没有做视频识别。'
+$('download').onclick=()=>{
+ const rows=[['演示区域','分区目标','方案','当前试拍方案','镜头序号','模拟安装点编号','高度m','水平视角度','下倾度','标称通过点','稳定通过点','总采样点','稳定比例','方案稳定比例','双机重复点','复核事项']]
+ zs.forEach(z=>all.forEach(k=>cams(k).forEach((a,j)=>{
+  let c=z.choices[a];rows.push([z.name,target()+'%',title[k],k===pick(z)?action(z,k):'',j+1,c.mount+1,c.cam[0][2],c.cam[2],c.pitch,c.nominal,c.counts[0],z.n,rate(z,a),rate(z,k),k==='pair'?z.dup:'',z.check])
+ })))
+ const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'})
+ const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='永联校区_摄像头模拟分析_'+target()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
+}
+fit();update()
+</script></html>
