@@ -18,3 +18,5 @@ algo/models/*.pt
 algo/data/frames/
 algo/data/samples/
 algo/data/*.downloading
+
+algo/data/攀爬目标检测数据集/
