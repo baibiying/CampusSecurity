@@ -17,10 +17,11 @@ button { cursor: pointer; }
 }
 
 .duty-top {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 10px 14px;
+  padding: 8px 14px;
   background: #fff;
   border-bottom: 1px solid #e3ebe4;
 }
@@ -45,73 +46,54 @@ button { cursor: pointer; }
 .duty-body {
   min-height: 0;
   display: grid;
-  grid-template-columns: 230px 1fr;
+  grid-template-columns: 1fr;
 }
 
-.sim {
-  background: #fff;
-  border-right: 1px solid #e3ebe4;
-  padding: 12px;
-  overflow: auto;
-}
-.sim h3 { margin: 0 0 4px; font-size: 14px; }
-.sim p { margin: 0 0 10px; color: #6d7d74; font-size: 12px; line-height: 1.5; }
-.sim-group { margin: 10px 0 4px; color: #7b8b82; font-size: 12px; }
-.cam-row {
-  margin-bottom: 8px;
-  padding: 6px 8px 8px;
-  border: 1px solid #d7e2da;
-  border-radius: 10px;
-  background: #fff;
-}
-.cam-row.live { border-color: #b7d7c4; background: #f4faf6; }
-.cam-row.picked { box-shadow: inset 3px 0 0 #1f6b45; }
-.sim .cam-row .place {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  margin: 0 0 6px;
-  padding: 2px 2px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  text-align: left;
-  font-weight: 650;
-}
-.sim .cam-row .place i {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #e7eee9;
-  color: #3d4f45;
-  font-style: normal;
-  font-size: 11px;
-  line-height: 16px;
-  text-align: center;
-}
-.cam-row.live .place i { background: #1f6b45; color: #fff; }
-.facing-picks, .kind-picks { display: flex; gap: 4px; }
-.facing-picks { margin-bottom: 4px; }
-.sim .facing-picks button,
-.sim .kind-picks button {
-  flex: 1;
-  width: auto;
+.kind-picks, .place-picks, .facing-picks { display: flex; gap: 6px; }
+.kind-picks { flex: none; align-items: center; }
+.kind-picks span { color: #3d4f45; font-size: 14px; font-weight: 650; margin-right: 2px; }
+.duty-top .kind-picks button {
+  width: 40px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0;
-  padding: 4px 0 3px;
+  padding: 0;
   border-radius: 8px;
   border: 1px solid #d7e2da;
   background: #fff;
 }
-.sim .facing-picks button { font-size: 13px; font-weight: 650; color: #3d4f45; }
-.sim .facing-picks button.live { background: #e7f5ec; border-color: #b7d7c4; color: #1f6b45; }
-.sim .facing-picks button.picked { border-color: #1f6b45; color: #1f6b45; }
-.sim .facing-picks button.picked.live { background: #1f6b45; color: #fff; }
-.sim .kind-picks button.on { border-color: #1f6b45; background: #e7f5ec; }
+.duty-top .kind-picks button.live { background: #e7f5ec; border-color: #b7d7c4; }
+.duty-top .kind-picks button.on { border-color: #1f6b45; background: #e7f5ec; box-shadow: inset 0 -2px 0 #1f6b45; }
+.sim-picker {
+  position: absolute;
+  z-index: 8;
+  left: 14px;
+  top: calc(100% + 6px);
+  max-width: min(760px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid #d7e2da;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(20, 30, 24, .16);
+}
+.sim-picker p { margin: 0 0 8px; color: #6d7d74; font-size: 12px; line-height: 1.5; }
+.place-picks { flex-wrap: wrap; margin-bottom: 8px; }
+.sim-picker .place-picks button,
+.sim-picker .facing-picks button {
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #d7e2da;
+  background: #fff;
+  color: #3d4f45;
+  font-size: 13px;
+  font-weight: 650;
+}
+.sim-picker .place-picks button.live { background: #e7f5ec; border-color: #b7d7c4; color: #1f6b45; }
+.sim-picker .place-picks button.picked { border-color: #1f6b45; color: #1f6b45; }
+.sim-picker .facing-picks button.on { background: #1f6b45; border-color: #1f6b45; color: #fff; }
 .event-glyph.fire { width: 14px; height: 20px; flex: none; display: block; }
 .event-glyph.crush { display: inline-flex; align-items: flex-end; flex: none; }
 .event-glyph.crush svg { width: 11px; height: 16px; fill: #c4472d; margin-left: -4px; }
@@ -759,9 +741,9 @@ button { cursor: pointer; }
 .close-dialog { margin-top: 10px; background: #eef4ef !important; color: #1c2b24 !important; }
 
 @media (max-width: 980px) {
-  .duty { grid-template-rows: auto auto 1fr 132px; height: auto; min-height: 100%; }
-  .duty-top, .duty-body { display: flex; flex-direction: column; }
-  .duty-stats { margin-left: 0; flex-wrap: wrap; }
+  .duty { grid-template-rows: auto 520px 132px; height: auto; min-height: 100%; }
+  .duty-top { overflow-x: auto; }
+  .duty-stats { flex-wrap: nowrap; }
   .campus-grid { grid-template-columns: repeat(2, 1fr); }
   .stage { height: 520px; }
 }
