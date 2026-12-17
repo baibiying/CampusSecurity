@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { campusCameras, type CameraDef } from './model'
-import { guardLabel, kindLabel } from './model'
+import { facingLabel, guardLabel, kindLabel, type CameraDef, type GuardBehavior, type IncidentKind } from './model'
 import { alertNotice, crowdLayers, formatClock, formatDuration, placeFromGate, type LiveIncident, type NotifyTargets } from './live'
 
 interface View {
@@ -206,12 +205,13 @@ export function RealMap({
           />
         )
       })}
-      {cameras.map((cam, index) => {
+      {cameras.map((cam) => {
         const pos = place(cam.lng, cam.lat)
         return (
           <button
             key={cam.id}
             type="button"
+            aria-label={`${cam.place}${facingLabel(cam.facing)}`}
             className={`pin ${cam.id === activeId ? 'on' : ''} ${alertIds.includes(cam.id) ? 'hot' : ''}`}
             style={pos}
             onMouseEnter={() => {
@@ -231,7 +231,7 @@ export function RealMap({
               onPick(cam.id)
             }}
           >
-            {index + 1}
+            {facingLabel(cam.facing)}
           </button>
         )
       })}
@@ -314,7 +314,8 @@ function FireMark({
         </span>
       ))}
       <em className="incident-label" style={{ top: -(glow + 18) }}>
-        纵火 · 置信度 {Math.round(incident.confidence * 100)}%
+        <EventGlyph kind="fire" />
+        置信度 {Math.round(incident.confidence * 100)}%
       </em>
       <HitZone radius={glow} label="纵火详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
@@ -372,10 +373,40 @@ function CrushMark({
         </span>
       ))}
       <em className="incident-label" style={{ top: crowd + 16 }}>
-        踩踏 · 置信度 {Math.round(incident.confidence * 100)}%
+        <EventGlyph kind="crush" />
+        置信度 {Math.round(incident.confidence * 100)}%
       </em>
       <HitZone radius={crowd} label="踩踏详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
+  )
+}
+
+export function EventGlyph({ kind, guard }: { kind: IncidentKind; guard?: GuardBehavior }) {
+  if (kind === 'fire') {
+    return (
+      <svg className="event-glyph fire" viewBox="0 0 24 36" aria-hidden>
+        <path
+          fill="#e23b12"
+          d="M12 34c7.2 0 10-6.2 8.2-12.4-1.2 3.2-3.4 4.2-4.4 2.6 1.8-5.6-.6-11.2-3.8-15.6-1 4.2-2.2 6.2-4.2 7.2 1.2-5.2-.8-9.6-3.8-13.4.2 6.4-2.6 10.6-4 14.4C-1 22.2.4 29.6 5.2 33.2 7.2 34.6 9.4 34 12 34z"
+        />
+        <path fill="#ffd56a" d="M12 34c3.2 0 5.2-3.2 4.2-7.2-1.2 1.6-2.6 1.4-3.2-.2.6-2.6-.4-5-1.6-7.2-.2 2.2-1.4 3.4-2.4 4 .4-2.4-.6-4.6-1.8-6.4.2 2.8-1.2 4.8-2 6.8C3.6 27.6 5.4 32 8.2 33.6 9.4 34.2 10.6 34 12 34z" />
+      </svg>
+    )
+  }
+  if (kind === 'crush') {
+    return (
+      <span className="event-glyph crush" aria-hidden>
+        <svg viewBox="0 0 20 32"><circle cx="10" cy="5.5" r="3.4" /><path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" /></svg>
+        <svg viewBox="0 0 20 32"><circle cx="10" cy="5.5" r="3.4" /><path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" /></svg>
+        <svg viewBox="0 0 20 32"><circle cx="10" cy="5.5" r="3.4" /><path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" /></svg>
+      </span>
+    )
+  }
+  return (
+    <span className={`event-glyph guard ${guard === 'phone' ? 'phone' : 'absent'}`} aria-hidden>
+      <img src="/footage/guard-icon.png" alt="" draggable={false} />
+      {guard === 'phone' ? <i /> : null}
+    </span>
   )
 }
 
@@ -428,7 +459,6 @@ function GuardMark({
   onOpen: () => void
 }) {
   const phone = incident.guard === 'phone'
-  const behavior = guardLabel(incident.guard)
   return (
     <div className="incident" style={{ left, top }}>
       <span className={`guard-zone ${phone ? 'phone' : 'absent'}`} />
@@ -448,7 +478,8 @@ function GuardMark({
         />
       )}
       <em className="incident-label">
-        {behavior} · 置信度 {Math.round(incident.confidence * 100)}%
+        <EventGlyph kind="guard" guard={incident.guard} />
+        置信度 {Math.round(incident.confidence * 100)}%
       </em>
       <HitZone radius={52} label="安保异常详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
@@ -534,7 +565,6 @@ function EventCard({
   onShow: (id: string) => void
   onHide: () => void
 }) {
-  const camera = campusCameras.find((item) => item.id === incident.cameraId)
   const where = placeFromGate(incident.lng, incident.lat)
   const layers = crowdLayers(incident.people)
   const notice = alertNotice(incident.grade, notify)
@@ -560,7 +590,7 @@ function EventCard({
       <dl>
         <dt>地点</dt>
         <dd>
-          {camera?.place ?? '校园'} · {incident.name}
+          {incident.name}
         </dd>
         <dt>方位</dt>
         <dd>{shift || '就在正门'}</dd>

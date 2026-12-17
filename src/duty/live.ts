@@ -1,6 +1,6 @@
-import { campusCameras, type CameraDef, type GuardBehavior, type IncidentKind } from './model'
+import { campusCameras, campusPlaces, type CameraDef, type GuardBehavior, type IncidentKind } from './model'
 
-const gate = campusCameras.find((camera) => camera.id === 'gate') ?? campusCameras[0]
+const gate = campusPlaces.find((place) => place.id === 'gate') ?? campusPlaces[0]
 
 /** 相对正门的方位，方便值班时判断往哪边赶。 */
 export function placeFromGate(lng: number, lat: number) {
@@ -11,7 +11,7 @@ export function placeFromGate(lng: number, lat: number) {
   const dirs = ['正北', '东北', '正东', '东南', '正南', '西南', '正西', '西北']
   const dir = dirs[Math.round((((angle + 360) % 360) / 45)) % 8]
   return {
-    dir: dist < 12 ? '正门附近' : `正门${dir}`,
+    dir: dist < 18 ? '正门附近' : `正门${dir}`,
     dist: Math.round(dist),
     east: Math.round(east),
     north: Math.round(north),
