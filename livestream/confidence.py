@@ -40,9 +40,9 @@ class Confidence:
             return self.settle()
         self.span = min(self.up, self.span + seconds)
         self.mean += (like - self.mean) * min(1, seconds / self.span)
-        self.value += push * 100 * seconds / (self.up if push > 0 else self.down)
-        # 看得再久，把握也不会超过平均有多像。一直只有六成像的，到不了一级
-        self.value = max(0.0, min(self.value, 100 * max(self.mean, .5) if push > 0 else 100.0))
+        new = self.value + push * 100 * seconds / (self.up if push > 0 else self.down)
+        # 看得再久，把握也不会涨过平均有多像。一直只有六成像的，到不了一级；已经更高的，不因为这个往下掉
+        self.value = max(self.value, min(new, 100 * max(self.mean, .5), 100.0)) if push > 0 else max(0.0, new)
         return self.settle()
 
     def settle(self):

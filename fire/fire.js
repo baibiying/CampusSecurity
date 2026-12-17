@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const PEOPLE = ['门卫室', '当班保安', '值班教师', '学校安全负责人'];
 const LEVEL = { 1: ['一级', '基本确定，所有人同时通知'], 2: ['二级', '很像，派人去看'], 3: ['三级', '有点像，先看一眼'] };
 const STATE = { off: '断线了', frozen: '画面定住了', wait: '正在连接' };
+const GATE = { still: '没变化，不往后送', moved: '有东西在动', light: '灯光变化，不是火', wild: '亮光形状乱变，送去看' };
 const SPAN = 60000;
 const cams = new Map();
 let open = null, heard = Date.now();
@@ -36,7 +37,7 @@ async function start() {
 function steps(d) {
   if (d.state !== 'live') return ['看不清', '没有问', '停住不动', '保持不变', '没有问'];
   const push = d.like > .5 ? '往上加' : d.confidence > 0 ? '往下减' : '没加';
-  return [d.box ? '有一块在跳动' : '没有可疑的', d.score == null ? '不用问' : `${Math.round(d.score * 100)} 分像火`, `${push}，现在 ${d.confidence}`, d.level ? LEVEL[d.level][0] : '没到三级', !d.check.on ? '没接上' : d.check.fire == null ? '还没看到' : `${d.check.fire ? '有火' : '没有火'}，${d.check.ago} 秒前`];
+  return [GATE[d.gate], d.score == null ? '不用问' : `${Math.round(d.score * 100)} 分像火`, `${push}，现在 ${d.confidence}`, d.level ? LEVEL[d.level][0] : '没到三级', !d.check.on ? '没接上' : d.check.fire == null ? '还没看到' : `${d.check.fire ? '有火' : '没有火'}，${d.check.ago} 秒前`];
 }
 
 // 实际看得多快，电脑忙的时候会变慢
@@ -44,7 +45,7 @@ function speed() {
   const t = cams.get(open)?.trail.slice(-20) ?? [];
   if (t.length < 3) return '刚开始看';
   const gap = (t.at(-1)[0] - t[0][0]) / (t.length - 1) / 1000;
-  return gap < .75 ? '每路每秒约看 2 张' : `每路约 ${gap.toFixed(1)} 秒看一张`;
+  return gap < 1.3 ? '每路每秒看 1 张' : `每路约 ${gap.toFixed(1)} 秒看一张`;
 }
 
 function paint() {
@@ -63,6 +64,7 @@ function paint() {
   const img = $('picture');
   if (d.picture) { img.src = d.picture; img.alt = `演示视频：${c.name}`; } else if (!c.test) img.removeAttribute('src');
   $('hidden').textContent = c.test ? '' : '原画不显示，只标出位置';
+  $('count').textContent = d.count ? `看了 ${d.count.seen} 张，网关一放行 ${d.count.passed} 张，问看图模型 ${d.count.asked} 次` : '';
   fit(d);
   steps(d).forEach((text, i) => { $(`s${i + 1}`).textContent = text; });
   document.querySelector('.sure').className = `sure ${d.level ? `l${d.level}` : ''}`;
