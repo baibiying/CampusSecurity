@@ -1,0 +1,116 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>永联校区 · 摄像头选址沙盘</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#163b3a;--g:#086d60;--warm:#e0672e}
+body{margin:0;background:#f6f8f6}button{font:inherit;cursor:pointer;color:inherit;background:white;border:none;transition:background-color .12s}button:hover{background:#ecf4f0}button:focus-visible{outline:3px solid #ebab54}
+header,nav,.line,.seg,.zoom,.tag{display:flex;align-items:center}
+header{padding:18px 30px;gap:16px;border-bottom:1px solid #d8e3de;background:white}h1,h2,p{margin:0}h1{font-size:22px;font-weight:650;letter-spacing:.5px}h2{font-size:20px}
+header svg{width:42px;height:42px}
+small,.small{color:#637973;font-size:13px}header button{margin-left:auto;border:1px solid #c6d7d2;border-radius:7px;padding:7px 12px;font-size:14px}.tag{color:#976018;background:#fff4db;font-size:12px;padding:4px 9px;border-radius:5px}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,25vw,410px);height:calc(100dvh - 86px);min-height:642px}
+section{position:relative;isolation:isolate;overflow:hidden;background:var(--bg,#d5e2dc)}
+nav{z-index:4;position:absolute;top:19px;left:19px;right:19px;justify-content:space-between;gap:8px;pointer-events:none}nav>*{pointer-events:initial}
+.seg,.zoom,.legend{border-radius:10px;box-shadow:0 3px 12px #12332f12;border:1px solid #fff9;background:#fffffff2;padding:4px;gap:3px}
+.seg button,.zoom button{padding:7px 14px;border-radius:6px;font-size:14px;background:transparent;font-weight:500}
+.seg button.on,.seg button:hover,.list button.on,.list button:hover{background:var(--g);color:white}
+.zoom{position:absolute;bottom:22px;right:20px}.zoom button{font-size:19px;text-align:center;min-width:36px;padding:3px 9px}.zoom button:hover{background:#e2ede9}.legend{position:absolute;bottom:22px;left:20px;padding:9px 13px;font-size:13px;color:#315855}
+#sheet{position:absolute;left:50%;top:50%;aspect-ratio:1/.737;transform-origin:center;transform:translate(-50%,-50%);user-select:none;pointer-events:none}
+#scene,#ink,#marks{position:absolute;inset:0;width:100%;height:100%}#drag{position:absolute;inset:0;touch-action:none;cursor:grab}#drag.moving{cursor:grabbing}
+#scene{display:block}#marks button,#marks span{position:absolute;font-size:13px;font-weight:650;white-space:nowrap;box-shadow:0 3px 9px #1d36364a;letter-spacing:.3px;transform:translate(-50%,-100%)}
+#marks button{background:#105d55;color:white;border-radius:18px;padding:5px 10px;border:2px solid white;pointer-events:auto;display:flex;align-items:center;gap:5px}
+#marks button:after{content:'';background:white;position:absolute;bottom:-10px;left:calc(50% - 1px);width:2px;height:9px}
+#marks button.on,#marks button:hover{background:#d95421;z-index:10}
+#marks span{background:#fffffff2;border-radius:6px;color:#1b4240;padding:4px 9px}
+aside{background:white;padding:24px;overflow:auto;box-shadow:-1px 0 0 #173b3a12}
+.line{justify-content:space-between;gap:10px}.line b{font-size:13px;color:var(--g);letter-spacing:1.1px}
+#choice{background:#eaf1ef;box-shadow:none}#choice button{flex:1;padding:5px;font-size:13px}#desc{font-size:14px;line-height:1.6;margin:10px 0 0}#preview{width:100%;display:block;aspect-ratio:16/9;object-fit:cover;border-radius:10px}
+.list{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:17px 0 20px}.list button{text-align:left;border:1px solid #dce8e3;padding:10px 8px;font-size:14px;border-radius:7px}
+hr{border:0;border-top:1px solid #e0e9e6;margin:19px 0}
+figure{position:relative;margin:12px 0}figcaption{background:#112c2cc2;color:white;position:absolute;left:10px;bottom:9px;font-size:12px;border-radius:4px;padding:3px 8px}
+.params{display:grid;grid-template-columns:repeat(3,1fr);margin-top:16px}.params strong{font-size:20px;display:block;font-weight:600}
+#check{font-size:14px;line-height:1.8;margin-top:5px}
+.note{margin:18px 0 6px;background:#eef5f1;padding:12px 14px;border-radius:8px;font-size:13px;color:#45615c}
+dialog{border:0;border-radius:14px;width:min(90vw,530px);padding:25px;color:inherit;line-height:1.9}dialog::backdrop{background:#0c282a75}dialog p{margin:12px 0}a{color:var(--g)}dialog button{border-radius:6px;background:var(--g);color:white;padding:7px 19px}dialog button:hover{background:#0c5349}
+@media(max-width:940px){main{grid-template-columns:1fr;height:auto;min-height:0}section{height:clamp(450px,79vw,745px)}aside{display:grid;grid-template-columns:1fr 1fr;gap:18px}header{padding:12px 16px}header svg{width:32px}h1{font-size:18px}.seg button{padding:6px 9px;font-size:13px}nav{top:12px;left:10px;right:10px}.zoom{bottom:12px;right:10px}.legend{bottom:12px;left:10px;font-size:12px;max-width:53%}}
+@media(max-width:615px){aside{display:block;padding:18px}header{gap:8px}header svg,.tag{display:none}header button{font-size:12px}h1{font-size:17px}nav{flex-wrap:wrap;gap:3px}.seg button{padding:6px 7px;font-size:12px}#marks button,#marks span{font-size:11px;padding:3px 5px}#marks svg{display:none}.list{margin:10px 0}}
+</style>
+<header><svg viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="13" fill="#086d60"/><path d="m8 17 16-8 16 8-16 8zM8 24l16 8 16-8M8 31l16 8 16-8" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg><div><h1>南丰小学 · 永联校区</h1><small>张家港市　/　校园摄像头选址研究</small></div><span class="tag">概念复原 · 待勘测</span><button onclick="document.querySelector('dialog').showModal()">底图依据 ↗</button></header>
+<main><section>
+<div id="drag"></div>
+<div id="sheet"><img id="scene" alt="永联校区建筑体量示意"><svg id="ink" viewBox="0 0 1000 737"></svg><div id="marks"></div></div>
+<nav><div class="seg" id="views"><button>入口侧</button><button>庭院侧</button><button>正俯视</button></div><div class="seg" id="layers"><button>机位</button><button>建筑</button><button>净图</button></div></nav>
+<div class="legend" id="tip"></div><div class="zoom"><button aria-label="缩小" id="minus">−</button><button id="home" style="font-size:13px">复位</button><button aria-label="放大" id="plus">＋</button></div></section>
+<aside><div><div class="line"><h2>机位对比</h2><b>模拟方案</b></div><div class="list" id="list"></div>
+<div class="line"><strong id="name"></strong><small>16∶9　模拟镜头</small></div>
+<figure><img id="preview" alt="所选机位的模拟画面"><figcaption>Blender 模拟画面</figcaption></figure>
+<div class="seg" id="choice" aria-label="同一区域的两种不同拍法"><button>方案 A</button><button>方案 B</button></div><p id="desc"></p>
+<div class="params" id="params"></div></div>
+<div><hr><strong>现场需要核对</strong><p id="check"></p>
+<p class="note">两组位置和朝向均为示例。橙色表示镜头朝向，未计算有效覆盖范围。建筑高度、树木和安装条件均待复核。</p>
+<small>切换 A / B 对照两种拍法。点击镜头画面放大。拖动地图平移，滚轮缩放。</small></div>
+</aside></main>
+<dialog><h2>这张图依据什么绘制？</h2><p>以<a href="https://www.zjg.gov.cn/zjgszwz/jyzxjyj/202409/3e1d0b22237d4a09924f560d61e44556.shtml" target="_blank">张家港市教育局的学校名录</a>确认校名，参考<a href="https://www.google.com/maps/@31.8513236,120.7007869,421m/data=!3m1!1e3" target="_blank">周边卫星影像</a>中的相对位置，重新建模。<a href="https://www.zjg.gov.cn/zjg/zjgxmzs/202411/f61be19be5d6425983fe1e9771e3dfc4.shtml" target="_blank">南丰镇教育设施提升项目</a>也提到了连廊和体育看台。</p>
+<p>影像与地名标注存在偏移。建筑标高、立面、邻区边界与机位参数均为示意。未取得物业原图或现场测量，不能据此施工或采购。尚未确认该校在永联的 34 校清单中。</p><button onclick="this.parentElement.close()">返回沙盘</button></dialog>
+<dialog id="enlarge" style="width:min(94vw,1030px)"><div class="line"><h2 id="caption"></h2><button onclick="this.closest('dialog').close()">关闭</button></div><img id="zoomview" style="width:100%;display:block;margin:15px 0" alt="模拟机位大图"><div class="line"><span id="memo"></span><button style="flex:none" onclick="alt=!alt;draw();previewBig()">切换方案</button></div></dialog>
+<script>
+const data=__MODEL__, imgs=__PICTURES__, $=s=>document.getElementById(s);
+const names=['入口广场','看台外侧','楼间通道','内庭连廊'];
+const checks=['在人流高峰试拍通行区域，核对雨棚立柱、树冠与强逆光对画面的影响。确认镜头避开校外住宅。','核对看台立柱和照明灯的位置，分别测试空场、散场时的通道画面。','确认两栋楼之间的实际高差和树冠高度。检查近端遮挡及楼门在画面中的大小。','核对连廊是否开放、柱子间距和走道转角，确认视线只落在公共通道，避免拍入教室。'];
+const labels=[['入口广场',146,24,1],['圆顶建筑',72,25,23],['教学楼群',28,73,20],['蓝顶建筑',29,179,18],['运动场',127,126,1],['邻近建筑',93,-30,14]];
+let alt=false,key='a', mode=0, selected=0, scale=1, dx=0,dy=0,down;
+const drag=$('drag'), sheet=$('sheet');
+function project([x,y,z]){const [o,X,Y,Z]=data.proj[key];return o.map((v,i)=>v+((X[i]-v)*x+(Y[i]-v)*y+(Z[i]-v)*z)/100)}
+function fit(){
+ const w=drag.clientWidth,h=drag.clientHeight,b=Math.min(w,(h-74)/.737);
+ const width=b*scale;
+ dx=Math.max(-width*.46,Math.min(width*.46,dx));dy=Math.max(-width*.34,Math.min(width*.34,dy));
+ sheet.style.width=width+'px';sheet.style.transform='translate(calc(-50% + '+dx+'px),calc(-50% + '+dy+'px))'
+}
+function reset(){scale=1;dx=dy=0;fit()}
+function zoom(f){let z=Math.max(.8,Math.min(3.6,scale*f));dx*=z/scale;dy*=z/scale;scale=z;fit()}
+drag.onpointerdown=e=>{drag.setPointerCapture(e.pointerId);down=[e.clientX-dx,e.clientY-dy];drag.classList.add('moving')};
+drag.onpointermove=e=>{if(down){dx=e.clientX-down[0];dy=e.clientY-down[1];fit()}};drag.onpointerup=drag.onpointercancel=()=>{down=null;drag.classList.remove('moving')};
+drag.onwheel=e=>{e.preventDefault();zoom(Math.exp(-.001*e.deltaY))};
+$('plus').onclick=()=>zoom(1.27);$('minus').onclick=()=>zoom(.79);$('home').onclick=reset;window.onresize=fit;
+function bind(id,fn){Array.from($(id).children).forEach((el,i)=>el.onclick=()=>{fn(i);draw()})}
+bind('choice',i=>{alt=!!i;mode=0});
+function activate(id,k){Array.from($(id).children).forEach((el,i)=>{el.classList.toggle('on',i==k);el.setAttribute('aria-pressed',String(i==k))})}
+bind('views',i=>{key='abc'[i];reset()});bind('layers',i=>mode=i);
+$('list').innerHTML=names.map((n,i)=>'<button>P'+(i+1)+'　'+n+'</button>').join('');
+function choose(i){selected=i;mode=0;reset()}
+bind('list',choose)
+function draw(){
+ $('scene').src=imgs[key];$('marks').replaceChildren();$('ink').replaceChildren()
+ activate('views','abc'.indexOf(key));activate('layers',mode);activate('list',selected)
+ const id=(alt?'T':'P')+(selected+1),[a,b,deg]=data.cameras[id]
+ activate('choice',+alt);
+ $('desc').textContent=(alt?['从雨棚下朝外看，顶部被挡住一部分，画面主要是广场铺地。','从看台端部朝跑道外侧看，画面以弯道和绿化为主。','从楼角斜向绿地，近处树冠占据大部分画面。','在楼层交界处向庭院看，楼板、立柱和树木遮住了视线。']:['从广场向内看，比较入口雨棚与后方楼群的相对位置。','沿跑道直道看，比较看台边缘与球场一侧的视野。','顺楼间通道看，检查树列与看台之间的纵向视线。','镜头降低并靠近楼边，沿内庭通道观察。'])[selected];
+ document.querySelector('figcaption').textContent='模拟画面   /   方案 '+(alt?'B':'A');
+ $('name').textContent='P'+(selected+1)+'  ·  '+names[selected];$('preview').src=imgs[id];$('zoomview').src=imgs[id];$('check').textContent=checks[selected]
+ const pitch=Math.atan2(a[2]-b[2],Math.hypot(a[0]-b[0],a[1]-b[1]))*180/Math.PI;
+ $('params').innerHTML=[['假设高度',a[2]+' m'],['水平视角',deg+'°'],['下倾角',pitch.toFixed(1)+'°']].map(([k,v])=>'<div><small>'+k+'</small><strong>'+v+'</strong></div>').join('');
+ $('tip').textContent=['橙色箭头为选中镜头朝向','建筑用途与边界待核','卫星影像参考 · 概念复原'][mode]
+ if(mode===2)return;
+ if(mode===0){
+ const [[u,v],[x,y]]=[a,b].map(p=>{let [l,t]=project(p);return [l*1000,t*737]})
+ $('ink').innerHTML='<defs><marker id="arrow" viewBox="0 0 10 10" markerWidth="4" markerHeight="4" refX="8" refY="5" orient="auto"><path fill="#ec5a22" d="M0,0L10,5 0,10Z"/></marker></defs><path d="M'+u+','+v+' L'+x+','+y+'" stroke="#fff" stroke-width="6"/><path d="M'+u+','+v+' L'+x+','+y+'" stroke="#ec5a22" stroke-width="3" marker-end="url(#arrow)"/>';
+ }
+ const arr=mode?labels:names.map((_,i)=>['P'+(i+1), ...data.cameras[(alt?'T':'P')+(i+1)][0]])
+ arr.forEach(([name,...p],i)=>{
+  let [l,t]=project(p),el=document.createElement(mode?'span':'button')
+  el.style.left=(l*100)+'%';el.style.top='calc('+(t*100)+'% - '+(mode?0:9)+'px)'
+  if(mode)el.textContent=name
+  else{el.innerHTML='<svg width="16" height="14" viewBox="0 0 18 14" fill="currentColor"><rect x="0" y="2" width="12" height="10" rx="2"/><path d="M13 5L18 2V12L13 9Z"/></svg>'+name;el.className=selected===i?'on':'';el.onclick=()=>{selected=i;draw()};el.title=names[i]}
+  $('marks').append(el)
+ })
+}
+$('scene').onload=()=>{const c=document.createElement('canvas').getContext('2d');c.drawImage($('scene'),0,0,8,8,0,0,1,1);drag.parentElement.style.setProperty('--bg','rgb('+[...c.getImageData(0,0,1,1).data.slice(0,3)].join(',')+')')};
+function previewBig(){
+ $('caption').textContent=$('name').textContent+' · '+document.querySelector('figcaption').textContent;
+ $('zoomview').src=$('preview').src;$('memo').textContent=$('desc').textContent;
+ if(!$('enlarge').open)$('enlarge').showModal()
+}
+$('preview').parentElement.style.cursor='zoom-in';$('preview').parentElement.onclick=previewBig;
+$('preview').tabIndex=0;$('preview').setAttribute('role','button');$('preview').onkeydown=e=>{if(e.key==='Enter')previewBig()};
+fit();draw()
+</script></html>
