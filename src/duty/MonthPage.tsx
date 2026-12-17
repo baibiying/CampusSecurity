@@ -238,8 +238,8 @@ function HourTick({
   index = 0,
   points,
 }: {
-  x?: number
-  y?: number
+  x?: string | number
+  y?: string | number
   payload?: { value?: string }
   index?: number
   points: HourPoint[]
@@ -251,11 +251,11 @@ function HourTick({
   return (
     <g>
       {showDay ? (
-        <text x={x} y={y + 12} textAnchor="middle" fill="#3d4f45" fontSize={11}>
+        <text x={Number(x)} y={Number(y) + 12} textAnchor="middle" fill="#3d4f45" fontSize={11}>
           {day}
         </text>
       ) : null}
-      <text x={x} y={y + 26} textAnchor="middle" fill="#6d7d74" fontSize={10}>
+      <text x={Number(x)} y={Number(y) + 26} textAnchor="middle" fill="#6d7d74" fontSize={10}>
         {hour}
       </text>
     </g>

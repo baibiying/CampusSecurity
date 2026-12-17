@@ -33,6 +33,8 @@ SKELETON = [
     (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
 ]
 KP_NOSE = 0
+KP_L_EYE, KP_R_EYE = 1, 2
+KP_L_EAR, KP_R_EAR = 3, 4
 KP_L_SHOULDER, KP_R_SHOULDER = 5, 6
 KP_L_WRIST, KP_R_WRIST = 9, 10
 KP_L_HIP, KP_R_HIP = 11, 12
@@ -159,8 +161,17 @@ class GuardDetector:
         wrists = [q for q in (kpt(KP_L_WRIST), kpt(KP_R_WRIST)) if q is not None]
         sh_y = sum(q[1] for q in sh) / len(sh) if sh else y1 + 0.3 * h
         sh_x = sum(q[0] for q in sh) / len(sh) if sh else cx
-        # 低头：鼻子落到肩线附近或肩线下方（正常站/坐姿鼻子在肩线上方约 0.1 身高）
-        head_down = bool(nose is not None and nose[1] > sh_y - self.head_down_ratio * h)
+        # 低头：以双耳/双眼连线为头部水平基准，鼻尖落到基准线下方超过 head_down_ratio*身高。
+        # 用耳朵/眼睛而不是肩线，是因为人侧身或单手抬起时两肩高低差很大，肩线会抖。
+        ears = [q for q in (kpt(KP_L_EAR), kpt(KP_R_EAR)) if q is not None]
+        eyes = [q for q in (kpt(KP_L_EYE), kpt(KP_R_EYE)) if q is not None]
+        head_ref = ears or eyes
+        if nose is not None and head_ref:
+            ref_y = sum(q[1] for q in head_ref) / len(head_ref)
+            head_down = bool(nose[1] - ref_y > self.head_down_ratio * h)
+        else:
+            # 兜底：关键点缺失时退回肩线（鼻子落到肩线附近或下方）
+            head_down = bool(nose is not None and nose[1] > sh_y - self.head_down_ratio * h)
 
         # 玩手机：至少一只手举到胸口/脸前（肩线以下不远、离身体中线近）且低头
         hand_near = False
@@ -243,11 +254,13 @@ class GuardDetector:
             elif (st["dozing_since"] is not None and ts - st["dozing_since"] >= self.dozing_sec
                   and still_for >= self.dozing_sec):
                 behavior, elapsed = "dozing", ts - st["dozing_since"]
+            kp = p.get("keypoints")
+            kp_list = [[float(x), float(y)] for x, y in kp] if kp is not None else None
             tracks.append({
                 "track_id": tid,
-                "box": p["box"],
-                "conf": p["conf"],
-                "keypoints": p.get("keypoints"),
+                "box": [float(v) for v in p["box"]],
+                "conf": float(p["conf"]),
+                "keypoints": kp_list,
                 "behavior": behavior,
                 "head_down": feat["head_down"],
                 "hand_near": feat["hand_near"],

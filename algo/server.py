@@ -48,7 +48,7 @@ from pydantic import BaseModel, Field
 from .common import Event, load_config, resolve_path
 from .crowd_detector import CrowdDetector
 from .fire_detector import FireDetector
-from .guard_detector import GUARD_CN, GuardDetector
+from .guard_detector import GUARD_CN, GUARD_FRONTEND, GuardDetector
 from .crowding import (LEVEL_BRIEF, LEVEL_SHORT, LEVEL_TEXT, apply_camera_override,
                        merge_crowding, resolve_params, validate_crowding)
 from .rules import (DEFAULT_CONFIDENCE_THRESHOLDS, LEVEL_ORDER,
@@ -181,7 +181,7 @@ class AppState:
         self._detector_mode: dict[str, str] = {}
         self._infer_lock = threading.Lock()      # 多路后台线程共用同一组 YOLO 模型，推理串行化
         self._stop_workers = threading.Event()
-        # 人员密集演示模式：normal（默认，人少正常） / crush（切到密集视频触发预警）
+        # 演示模式：人员密集 normal / crush；安保 normal / absent / phone
         self.modes: dict[str, str] = {}
         for cam in self.config.get("cameras", []) or []:
             if cam.get("type") in ("crowd", "fire", "guard"):
@@ -201,17 +201,27 @@ class AppState:
     def mode_of(self, camera_id: str) -> str:
         return self.modes.get(camera_id) or "normal"
 
+    def _modes_table(self, cam: dict) -> tuple[str, dict]:
+        """该点位类型对应的演示模式表：crowd 用 crowd_modes，guard 用 guard_modes。"""
+        ctype = cam.get("type")
+        if ctype == "guard":
+            return "guard", (self.config.get("guard_modes") or {})
+        if ctype == "crowd":
+            return "crowd", (self.config.get("crowd_modes") or {})
+        return str(ctype or ""), {}
+
     def _mode_override(self, camera_id: str, mode: str) -> dict:
-        """按演示模式返回该点位的配置覆盖（source / conf / imgsz）。只作用于 type: crowd 点位。"""
+        """按演示模式返回该点位的配置覆盖（source / conf / imgsz）。作用于 type: crowd / guard 点位。"""
         cam = self._get_cam(camera_id)
-        if cam.get("type") != "crowd":
+        ctype, table = self._modes_table(cam)
+        if ctype not in ("crowd", "guard"):
             return {}
-        spec = (self.config.get("crowd_modes") or {}).get(mode) or {}
+        spec = table.get(mode) or {}
         out: dict[str, Any] = {}
         for k in ("source", "conf", "imgsz"):
             if k in spec and spec[k] is not None:
                 out[k] = spec[k]
-        if mode == "crush":
+        if ctype == "crowd" and mode == "crush":
             place = cam.get("place") or camera_id.split("-")[0]
             cam_sources = spec.get("camera_sources") or {}
             place_sources = spec.get("place_sources") or {}
@@ -297,13 +307,15 @@ class AppState:
             return det
 
     def set_scenario(self, camera_id: str, mode: str) -> dict:
-        """切换人员密集演示模式（normal / crush）：换视频源、换检测参数、清空旧的预警状态。"""
+        """切换演示模式（crowd: normal / crush；guard: normal / absent / phone）：换视频源、清空旧的预警状态。"""
         mode = (mode or "normal").strip().lower()
-        allowed = set((self.config.get("crowd_modes") or {}).keys()) | {"normal"}
+        cam = self._get_cam(camera_id)
+        ctype, table = self._modes_table(cam)
+        if ctype not in ("crowd", "guard"):
+            raise ValueError(f"scenario only applies to crowd/guard cameras: {camera_id}")
+        allowed = set(table.keys()) | {"normal"}
         if mode not in allowed:
             raise ValueError(f"unknown scenario: {mode} (allowed: {', '.join(sorted(allowed))})")
-        if self._get_cam(camera_id).get("type") != "crowd":
-            raise ValueError(f"scenario only applies to crowd cameras: {camera_id}")
         with self._worker_lock:
             old = self.modes.get(camera_id, "normal")
             if old == mode:
@@ -340,8 +352,9 @@ class AppState:
         cam = self._get_cam(camera_id)
         mode = self.mode_of(camera_id)
         merged = self.effective_cfg(camera_id)
+        _, table = self._modes_table(cam)
         modes = {}
-        for name in (self.config.get("crowd_modes") or {}):
+        for name in table:
             ov = self._mode_override(camera_id, name)
             modes[name] = {"source": ov.get("source"), "conf": ov.get("conf"), "imgsz": ov.get("imgsz")}
         return {
@@ -545,9 +558,9 @@ class AppState:
         snap["notify"] = self.notify_frontend(camera_id)
         is_guard = cs.cfg.get("type") == "guard"
         if is_guard:
-            behavior = snap.get("guard") or snap.get("behavior") or "normal"
+            behavior = snap.get("behavior") or snap.get("guard") or "normal"
             snap["type"] = "guard"
-            snap["guard"] = None if behavior == "normal" else behavior
+            snap["guard"] = GUARD_FRONTEND.get(behavior, behavior) if behavior != "normal" else None
             snap["behavior"] = behavior
             snap["guard_label"] = GUARD_CN.get(behavior, behavior)
             if "duration_sec" not in snap:
@@ -623,10 +636,6 @@ class ThresholdUpdate(BaseModel):
     conf: float | None = None
     pose_conf: float | None = None
 
-
-class ScenarioUpdate(BaseModel):
-    mode: str = Field(default="normal")
-
     def to_overrides(self) -> dict:
         ov: dict = {}
         if self.confidence_thresholds:
@@ -650,6 +659,10 @@ class ScenarioUpdate(BaseModel):
             if v is not None:
                 ov[k] = v
         return ov
+
+
+class ScenarioUpdate(BaseModel):
+    mode: str = Field(default="normal")
 
 
 @app.get("/api/health")
@@ -690,7 +703,7 @@ async def get_scenario(camera_id: str):
 
 @app.put("/api/crowd/cameras/{camera_id}/scenario")
 async def put_scenario(camera_id: str, body: ScenarioUpdate):
-    """人员密集演示模式切换：normal = crowd_gym_normal（正常不预警）；crush = 该点位对应的密集视频。"""
+    """演示模式切换：crowd normal/crush；guard normal/absent/phone。"""
     st = get_state()
     if camera_id not in st.cameras:
         raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")

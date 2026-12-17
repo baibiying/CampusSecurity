@@ -52,6 +52,18 @@ crowd_modes:
       default: data/videos/crowd/crowd_playground.mp4
     camera_sources: {}
 
+# 安保在岗演示资源（前端点「模拟识别事件 · 不在岗 / 玩手机」时切换）：
+# - normal：在岗视频（人在岗位区域内，不预警）
+# - absent：不在岗视频（岗位区域持续无人）
+# - phone ：玩手机视频（岗位内有人但持续低头、手举在身前）
+guard_modes:
+  normal:
+    source: data/videos/guard/guard_inposition.mp4
+  absent:
+    source: data/videos/guard/guard_outposition.mp4
+  phone:
+    source: data/videos/guard/guard_playphone.mp4
+
 # 置信度分级默认阈值（0~1）：>=light 轻度，>=medium 中度，>=heavy 重度
 confidence_thresholds:
   light: 0.35
@@ -156,24 +168,31 @@ cameras:
       shoulder_width_m: 0.45
       scale_mode: width
 
-  # ========== 保安在岗 / 偷懒（不在岗 / 玩手机 / 打瞌睡）占位 ==========
-  # 对应前端 guard（安保异常：不在岗 / 玩手机），接入值班室/门岗视频后按前端摄像头 id 取消注释并标定：
-  # - id: gate-south                      # 与前端 src/duty/model.ts 的摄像头 id 一致
-  #   name: "正门广场 · 南"
-  #   type: guard
-  #   source: data/videos/guard/<值班室监控视频>.mp4
-  #   post_roi: [[x1, y1], [x2, y2]]       # 岗位区域（原图像素，矩形或四点多边形）
-  #   absent_sec: 15                       # 岗位区域连续无人多久 -> absent 不在岗
-  #   phone_sec: 10                        # 低头且手举胸前/脸前多久 -> phone 玩手机
-  #   dozing_sec: 20                       # 低头且身体几乎不动多久 -> dozing 打瞌睡（前端同归为玩手机 phone）
-  #   head_down_ratio: 0.05                # 鼻尖低于肩线多少身高（含余量）算低头
-  #   hand_near_ratio: 0.35                # 手腕在肩线下多少身高以内算“手举在身前”
-  #   motion_ratio: 0.02                   # 帧间位移小于身高几倍算静止
-  #   imgsz: 640
-  #   conf: 0.25
-  #   pose_conf: 0.3
-  #   cooldown_sec: 5.0                    # 同行为重复上报冷却
-  #   reset_after_sec: 2.0                 # 离开岗位多久后清空计时
+  # ========== 保安在岗 / 偷懒（不在岗 / 玩手机 / 打瞌睡） ==========
+  # 对应前端 guard（安保异常：不在岗 / 玩手机），id 与前端 src/duty/model.ts 一致：
+  #   gate-south = 正门广场 · 南
+  # 默认 source 用 guard_inposition.mp4（人在岗位内，不预警）；前端点「模拟识别事件 · 不在岗 / 玩手机」
+  # 选中该点位后调用 PUT /api/crowd/cameras/gate-south/scenario {"mode":"absent"|"phone"}，
+  # 切换到 guard_modes 里对应的演示视频，结束/改选其他事件时再切回 normal。
+  # 岗位区域 / 时长阈值按 2032x1080 演示视频标定，接入真实门岗监控后请重新标定。
+  - id: gate-south
+    name: "正门广场 · 南"
+    type: guard
+    source: data/videos/guard/guard_inposition.mp4
+    post_roi: [[900, 420], [1350, 900]]  # 岗位区域（原图像素，矩形 [[x1,y1],[x2,y2]] 或四点多边形）
+    absent_sec: 1.5            # 岗位区域连续无人多久 -> absent 不在岗
+    phone_sec: 1.5             # 低头且手举胸前/脸前多久 -> phone 玩手机
+    dozing_sec: 20             # 低头且身体几乎不动多久 -> dozing 打瞌睡（前端同归为玩手机 phone）
+    head_down_ratio: 0.05      # 鼻尖低于双耳/双眼连线多少身高算低头
+    hand_near_ratio: 0.35      # 手腕在肩线下多少身高以内算“手举在身前”
+    motion_ratio: 0.02         # 帧间位移小于身高几倍算静止
+    imgsz: 640
+    conf: 0.25
+    cooldown_sec: 3.0          # 同行为重复上报冷却
+    reset_after_sec: 2.0       # 离开岗位多久后清空计时
+    stream_fps: 10
+    stream_width: 960
+    stream_quality: 82
 
   # ========== 火情演示点位（可见光视频替代实时监控） ==========
   - id: fire-sample

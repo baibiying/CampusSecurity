@@ -21,7 +21,7 @@ import {
 } from './live'
 
 /** 与后端 config.yaml 中 id 一一对应的实时视频点位 */
-export const LIVE_CAMERA_IDS = ['field-east', 'gym-east', 'fire-sample'] as const
+export const LIVE_CAMERA_IDS = ['field-east', 'gym-east', 'gate-south', 'fire-sample'] as const
 export type LiveCameraId = (typeof LIVE_CAMERA_IDS)[number]
 
 const GRADE_KEYS: AlertGrade[] = ['轻', '中', '重']
@@ -68,10 +68,17 @@ export interface CrowdStatus {
   started_at: number
   updated_at: number
   frames: number
-  type?: 'crowd' | 'fire'
+  type?: 'crowd' | 'fire' | 'guard'
   box?: [number, number, number, number] | null
   center_brightness?: number
   spread_ratio?: number
+  frame_width?: number
+  frame_height?: number
+  /** 安保点位（type === 'guard'）的状态：absent 不在岗 / phone 玩手机或打瞌睡 / null 在岗 */
+  guard?: 'absent' | 'phone' | null
+  behavior?: string
+  guard_label?: string
+  duration_sec?: number
 }
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null> {
@@ -151,7 +158,14 @@ export type CrowdScenario = 'normal' | 'crush'
 /** 人员密集实时视频点位（与后端 config.yaml 的 body/后端 id 一致；fire-sample 等非 crowd 点位不参与切换） */
 export const CROWD_CAMERA_IDS = ['field-east', 'gym-east'] as const
 
-export async function setCrowdScenario(cameraId: string, mode: CrowdScenario): Promise<boolean> {
+/** 安保演示模式：normal = 在岗视频；absent = 不在岗；phone = 玩手机（打瞌睡也算这条） */
+export type GuardScenario = 'normal' | 'absent' | 'phone'
+
+/** 安保在岗实时视频点位（与后端 config.yaml 的 id 一致） */
+export const GUARD_CAMERA_IDS = ['gate-south'] as const
+
+/** 切换某一路实时点位后端的演示视频（人员密集 normal/crush，安保 normal/absent/phone） */
+export async function setScenario(cameraId: string, mode: CrowdScenario | GuardScenario): Promise<boolean> {
   try {
     const res = await fetch(apiUrl(`/api/crowd/cameras/${encodeURIComponent(cameraId)}/scenario`), {
       method: 'PUT',
@@ -164,6 +178,8 @@ export async function setCrowdScenario(cameraId: string, mode: CrowdScenario): P
   }
 }
 
+export const setCrowdScenario = setScenario
+
 /** 后端状态 -> 前端识别命中（无预警返回 null） */
 export function statusHit(status: CrowdStatus | null | undefined): AssumedHit | null {
   if (!status || status.has_alert === false || status.level === 'none') return null
@@ -171,6 +187,20 @@ export function statusHit(status: CrowdStatus | null | undefined): AssumedHit | 
   if (!grade) return null
   const confidence = typeof status.confidence === 'number' ? status.confidence : 0
   const people = typeof status.count === 'number' ? status.count : (status.people ?? 0)
+  if (status.type === 'guard') {
+    const behavior = status.guard === 'absent' ? 'absent' : status.guard === 'phone' ? 'phone' : null
+    if (!behavior) return null
+    return {
+      kind: 'guard',
+      guard: behavior,
+      severity: Math.min(1, Math.max(0.1, confidence)),
+      spreadMeters: 0,
+      people: Math.max(1, people),
+      minutes: 0,
+      confidence,
+      grade,
+    }
+  }
   const spread = status.type === 'fire'
     ? Math.max(2, Math.min(14, 2 + (status.spread_ratio ?? 0) * 220))
     : typeof status.spread_m === 'number' && status.spread_m > 0 ? status.spread_m : 0.5
@@ -195,8 +225,9 @@ export function statusIncident(
   const updated = status.updated_at > 0 ? status.updated_at * 1000 : now
   const started = status.started_at > 0 ? status.started_at * 1000 : updated
   return {
-    id: `${camera.id}-${hit.kind}`,
+    id: `${camera.id}-${hit.kind}${hit.guard ? `-${hit.guard}` : ''}`,
     kind: hit.kind,
+    guard: hit.guard,
     cameraId: camera.id,
     name: camera.name,
     lng: camera.lng,

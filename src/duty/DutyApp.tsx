@@ -869,22 +869,18 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
     if (incident.kind !== 'fire') return
     let cancelled = false
     let timer = 0
+    const controller = new AbortController()
     const poll = async () => {
-      try {
-        const response = await fetch('/api/crowd/cameras/fire-sample/status', { cache: 'no-store' })
-        if (response.ok) {
-          const status = await response.json()
-          if (!cancelled) {
-            setFireBox(status.box ?? null)
-            setFireConfidence(Number(status.confidence ?? 0))
-            if (status.frame_width && status.frame_height) setVideoSize([status.frame_width, status.frame_height])
-          }
-        }
-      } catch { /* status is also shown on the map when the API returns */ }
+      const status = await fetchCrowdStatus('fire-sample', controller.signal)
+      if (!cancelled && status) {
+        setFireBox(status.box ?? null)
+        setFireConfidence(Number(status.confidence ?? 0))
+        if (status.frame_width && status.frame_height) setVideoSize([status.frame_width, status.frame_height])
+      }
       if (!cancelled) timer = window.setTimeout(poll, 500)
     }
     void poll()
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer) }
   }, [incident.kind])
 
   useEffect(() => {
