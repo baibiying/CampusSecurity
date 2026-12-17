@@ -59,12 +59,18 @@ td,th{padding:9px;border-bottom:1px solid var(--rule)}th{background:#f0f6f3;font
 @media(max-width:960px){main{display:block;height:auto}#map{flex:auto;height:clamp(390px,70vw,700px)}header{padding:11px 14px;gap:10px}header .tag{display:none}header svg{width:36px}h1{font-size:18px}aside{padding:22px;overflow:visible;border-top:1px solid var(--rule);display:grid;grid-template-columns:1fr 1fr;gap:22px}#zones .id{display:inline}#summary{padding:15px 18px}aside .sep{display:none}}
 @media(max-width:660px){#map{height:clamp(363px,92vw,485px)}aside{display:block;padding:16px}#summary{padding:12px}#summary>.row{flex-wrap:wrap;gap:5px}#zones{grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}#zones button{padding:6px 10px}#zones strong{font-size:17px}#zones .id{display:none}nav{top:10px;gap:2px;flex-wrap:wrap}.group button{padding:5px 7px;font-size:12px}.group{padding:3px;gap:1px}#pins button,#pins span{font-size:10px;padding:3px 5px}#zoom,#tip{bottom:9px}#tip{max-width:57%;left:9px;padding:6px 7px;font-size:11px}#zoom{right:9px}#zoom button{font-size:13px;min-width:22px;padding:3px 7px}#overall{font-size:13px}#overall b{font-size:14px}.label{font-size:12px}#target{font-size:13px}dialog{padding:16px}aside .sep{display:block}#detail h2{font-size:17px}}
 @media(max-width:830px){#monitor .campus{display:none}#monitor:not([hidden]){gap:5px;padding:7px 10px}}
-@media(max-width:720px){header{flex-wrap:wrap;gap:5px 9px}header .flex{order:1;width:100%;margin:3px 0 0;gap:6px}header .flex button{flex:1;font-size:13px;padding:6px}#monitor{margin-left:auto}}
 @media(max-width:375px){header>svg{display:none}}
 @media(max-width:340px){#monitor svg{display:none}header small{font-size:12px}}
+#building{background:#e7f6f1;border-color:#beded3;color:var(--teal);font-weight:600}
+#building:hover{background:#d4eee6}
+@media(max-width:1120px){header .tag{display:none}}
+@media(max-width:990px){#monitor .campus{display:none}}
+@media(max-width:845px){header{flex-wrap:wrap;gap:5px 9px}header .flex{order:1;width:100%;margin:3px 0 0;gap:6px}header .flex button,#building{flex:1;font-size:13px;padding:6px;text-align:center}#monitor{margin-left:auto}}
+@media(max-width:440px){#building span{display:none}header .flex button,#building{font-size:12px;padding:6px 4px}}
+@media(max-width:350px){header .flex{gap:3px}header .flex button,#building{padding:6px 2px}}
 </style>
 <header><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#086d60"/><path d="m8 17 16-8 16 8-16 8zM8 24l16 8 16-8M8 31l16 8 16-8" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg><div><h1>AI 安保监控覆盖选址</h1><small>南丰小学永联校区 · 离线模拟</small></div><span class="tag">概念模型 · 待实测</span>
-<div class="flex"><button id="showReport">方案汇总</button><button id="how">分析依据</button><button id="download">导出明细 ↓</button></div>
+<div class="flex"><a id="building" href="/building-study/index.html" hidden><span>3D </span>楼内选址</a><button id="showReport">方案汇总</button><button id="how">分析依据</button><button id="download">导出明细 ↓</button></div>
 <a id="monitor" href="/monitor/yonglian/index.html" aria-label="进入南丰小学永联校区监控大屏" hidden>
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
   <span><span class="campus">进入永联校区</span>监控大屏</span><span aria-hidden="true">→</span>
@@ -265,11 +271,11 @@ $('download').onclick=()=>{
  const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'})
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='永联校区_摄像头模拟分析_'+target()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
 }
-// 单独下载的离线沙盘不包含监控大屏。在线预览时，只在当前标签页记住选址方案。
+// 单独下载的离线沙盘不包含楼内样例和监控大屏。在线预览时，只在当前标签页记住选址方案。
 if(location.protocol==='http:'||location.protocol==='https:'){
  const link=$('monitor'),savedPlan='yonglian.cameraPlan'
- link.hidden=false
- link.onclick=()=>{
+ link.hidden=$('building').hidden=false
+ link.onclick=$('building').onclick=()=>{
   try{sessionStorage.setItem(savedPlan,JSON.stringify({selected,active,key,mode,goal:$('target').value}))}catch{}
  }
  try{
