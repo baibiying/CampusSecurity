@@ -1,0 +1,9 @@
+# 里面有摄像头账号密码
+cameras.json
+# 第一次运行时自动编译
+pose
+__pycache__/
+# 只放 demo/ 里程序画的视频，真实画面一律不进仓库
+*.mp4
+*.mov
+!demo/*.mp4

@@ -1,0 +1,5 @@
+[
+  { "id": "gate", "name": "正门岗（模拟）", "url": "demo/post.mp4" },
+  { "id": "stairs", "name": "教学楼楼梯口（模拟）", "url": "demo/stairs.mp4" },
+  { "id": "wall", "name": "西侧围墙（模拟）", "url": "demo/wall.mp4" }
+]

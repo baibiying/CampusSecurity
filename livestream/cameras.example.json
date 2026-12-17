@@ -1,0 +1,5 @@
+[
+  { "id": "gate", "name": "正门岗", "url": "rtsp://只读账号:密码@录像机IP:554/Streaming/Channels/102" },
+  { "id": "stairs", "name": "教学楼楼梯口", "url": "demo/stairs.mp4" },
+  { "id": "wall", "name": "西侧围墙", "url": "mac:0" }
+]

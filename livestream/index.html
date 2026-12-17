@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>校园直播</title>
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<header>
+  <h1>校园直播</h1>
+  <p id="sum" role="status">正在连接</p>
+</header>
+<main>
+  <section id="main" aria-label="正在看的画面">
+    <canvas></canvas>
+    <div class="bar"><b id="name"></b><span id="info"></span></div>
+  </section>
+  <nav id="wall" aria-label="全部画面"></nav>
+</main>
+<footer>画面只有火柴人。原画留在校内小电脑的内存里，这个网页拿不到。</footer>
+<script type="module" src="live.js"></script>
+</body>
+</html>
