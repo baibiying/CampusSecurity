@@ -21,22 +21,17 @@ import {
   type LiveIncident,
 } from './live'
 import { guardPhoneFootage, monitorFootage, placeFeeds } from './footage'
-import { monthFor, monthGrade, monthScope, monthTypeLabel, roleLabel, type MonthRecord, type ViewRole } from './month'
+import { roleLabel, type ViewRole } from './month'
+import { MonthPage } from './MonthPage'
 import { Login } from './Login'
 import { EventGlyph, RealMap } from './RealMap'
 
 export function DutyApp() {
-  const [armed, setArmed] = useState<ArmedWatch[]>(() => {
-    const startedAt = Date.now()
-    return [
-      { cameraId: 'teach-south', kind: 'fire', sinceSeq: 0, startedAt },
-      { cameraId: 'field-west', kind: 'crush', sinceSeq: 0, startedAt },
-      { cameraId: 'gate-south', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
-    ]
-  })
+  const [armed, setArmed] = useState<ArmedWatch[]>([])
   const [seq, setSeq] = useState(1)
   const [selectedCam, setSelectedCam] = useState('teach-south')
-  const [panel, setPanel] = useState<null | 'campus' | 'threshold' | 'month'>(null)
+  const [panel, setPanel] = useState<null | 'campus' | 'threshold'>(null)
+  const [view, setView] = useState<'map' | 'month'>('map')
   const [role, setRole] = useState<ViewRole | null>(null)
   const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
@@ -100,25 +95,12 @@ export function DutyApp() {
   if (!role) return <Login onLogin={setRole} />
 
   return (
-    <div className={`duty ${filmOpen ? '' : 'film-shut'}`}>
+    <div className={`duty ${filmOpen ? '' : 'film-shut'} ${view === 'month' ? 'show-month' : ''}`}>
       <header className="duty-top">
         <div className="duty-lead">
           <div className="duty-title">
             <strong>校园安防实况</strong>
             <span>南丰小学永联校区 · 监控画面实时接入</span>
-          </div>
-          <div className="whoami">
-            <span>{roleLabel(role)}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setRole(null)
-                setPanel(null)
-                setDraft(null)
-              }}
-            >
-              退出
-            </button>
           </div>
         </div>
         <div className="duty-rest">
@@ -158,7 +140,7 @@ export function DutyApp() {
           <span className="stat frames">已接收 {seq * campusCameras.length} 帧</span>
         </div>
         <div className="duty-actions">
-          <button type="button" onClick={() => setPanel('month')}>
+          <button type="button" className={view === 'month' ? 'on' : ''} onClick={() => setView((current) => (current === 'month' ? 'map' : 'month'))}>
             月度汇总
           </button>
           <button type="button" onClick={() => setPanel('threshold')}>
@@ -168,6 +150,20 @@ export function DutyApp() {
             校园概况
           </button>
         </div>
+        </div>
+        <div className="whoami">
+          <span>{roleLabel(role)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setRole(null)
+              setPanel(null)
+              setDraft(null)
+              setView('map')
+            }}
+          >
+            退出
+          </button>
         </div>
         {draft ? (
           <div className="sim-picker">
@@ -217,6 +213,10 @@ export function DutyApp() {
         ) : null}
       </header>
 
+      {view === 'month' ? (
+        <MonthPage role={role} onBack={() => setView('map')} />
+      ) : (
+      <>
       <div className="duty-body">
         <section className="stage">
           <RealMap
@@ -283,8 +283,8 @@ export function DutyApp() {
           </footer>
         ) : null}
       </div>
-
-      {panel === 'month' ? <MonthDialog role={role} onClose={() => setPanel(null)} /> : null}
+      </>
+      )}
 
       {panel === 'threshold' ? (
         <ThresholdDialog thresholds={thresholds} onChange={setThresholds} onClose={() => setPanel(null)} />
@@ -322,85 +322,6 @@ export function DutyApp() {
       ) : null}
     </div>
   )
-}
-
-const monthStatuses = ['待通知', '已通知', '处理中', '已解决'] as const
-const monthTypes = ['纵火', '人员踩踏', '不在岗', '玩手机'] as const
-
-function MonthDialog({ role, onClose }: { role: ViewRole; onClose: () => void }) {
-  const rows = monthFor(role)
-  const types = monthTypes
-    .map((label) => ({ label, count: rows.filter((item) => monthTypeLabel(item) === label).length }))
-    .filter((item) => item.count > 0)
-  const statuses = monthStatuses
-    .map((label) => ({ label, count: rows.filter((item) => item.status === label).length }))
-    .filter((item) => item.count > 0)
-  return (
-    <div className="mask month-mask" onClick={onClose}>
-      <div className="dialog month" onClick={(event) => event.stopPropagation()}>
-        <h3>2026年12月汇总 · {role}</h3>
-        <p className="month-scope">{monthScope(role)}</p>
-        <div className="month-counts">
-          <span>
-            <b>{rows.length}</b> 起
-          </span>
-          {types.map((item) => (
-            <span key={item.label}>
-              <b>{item.count}</b> {item.label}
-            </span>
-          ))}
-          {statuses.map((item) => (
-            <span key={item.label} className={monthStatusClass(item.label)}>
-              <b>{item.count}</b> {item.label}
-            </span>
-          ))}
-        </div>
-        <table className="month-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>地点</th>
-              <th>事件类型</th>
-              <th>概率</th>
-              <th>处理进程</th>
-              <th>处理人</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((item) => (
-              <MonthRow key={item.id} item={item} />
-            ))}
-          </tbody>
-        </table>
-        <p className="campus-note">演示用的本月台账，不是从地图上正在演的事件累计出来的。</p>
-        <button type="button" className="close-dialog" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function MonthRow({ item }: { item: MonthRecord }) {
-  const grade = monthGrade(item.confidence)
-  const tone = grade === '重' ? 'heavy' : grade === '中' ? 'mid' : 'light'
-  return (
-    <tr>
-      <td>{item.when}</td>
-      <td>{item.place}</td>
-      <td>{monthTypeLabel(item)}</td>
-      <td className={`prob ${tone}`}>{item.confidence}%</td>
-      <td className={monthStatusClass(item.status)}>{item.status}</td>
-      <td>{item.handler}</td>
-    </tr>
-  )
-}
-
-function monthStatusClass(status: MonthRecord['status']) {
-  if (status === '待通知') return 'wait'
-  if (status === '已通知') return 'told'
-  if (status === '处理中') return 'work'
-  return 'done'
 }
 
 function ThresholdDialog({

@@ -28,7 +28,6 @@ export function Login({ onLogin }: { onLogin: (role: ViewRole) => void }) {
     <div className="login-page">
       <form className="login-card" onSubmit={submit}>
         <h1>校园安防实况</h1>
-        <p className="sub">南丰小学永联校区。身份里保安只有一个，是哪一位看账号。</p>
         <fieldset>
           <legend>身份</legend>
           <div className="login-roles">
