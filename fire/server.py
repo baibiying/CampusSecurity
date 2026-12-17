@@ -1,0 +1,199 @@
+"""火情识别：每路每秒看 2 张，算出把握和级别，网页上能看到每一步。
+
+运行：python3 fire/server.py    只给这台电脑自己看。要准备什么见 README。
+这里只显示"该通知谁"，不真的发消息。
+"""
+import argparse, base64, importlib.util, json, queue, sys, threading, time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LIVE = ROOT.parent / "livestream"
+sys.path[:0] = [str(p) for p in (ROOT / "lib", LIVE / "lib", LIVE) if p.exists()]
+
+import cv2
+import numpy as np
+from confidence import Confidence
+from detect import Finder, Model
+
+spec = importlib.util.spec_from_file_location("live_server", LIVE / "server.py")   # 拉画面、断线重连用直播页那一套
+live_server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(live_server)
+
+EVERY = .5                  # 每路隔几秒看一张
+WHO = {3: ["门卫室"], 2: ["门卫室", "当班保安", "值班教师"], 1: ["门卫室", "当班保安", "值班教师", "学校安全负责人"]}
+DEMO = [
+    {"id": "lobby", "name": "楼道起火", "note": "公开的真实监控", "url": str(ROOT.parent / "public/footage/lobby-fire.gif")},
+    {"id": "grow", "name": "走廊起火，从小变大", "note": "真火苗贴到画的走廊里", "url": str(ROOT / "demo/grow.mp4")},
+    {"id": "day", "name": "红旗、橙色衣服", "note": "画的，没有火", "url": str(ROOT / "demo/day.mp4")},
+    {"id": "night", "name": "夜里的车灯、警灯", "note": "画的，没有火", "url": str(ROOT / "demo/night.mp4")},
+]
+
+
+def place(box):
+    """把位置说成人话，消息里用。"""
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    side = "左" if x < 333 else "右" if x > 667 else "中"
+    high = "上" if y < 333 else "下" if y > 667 else "中"
+    return "画面正中" if side == high == "中" else f"画面{side}{'侧' if high == '中' else high}" if side != "中" else f"画面{high}方"
+
+
+class Watch:
+    def __init__(self, conf, model, test):
+        self.id, self.name, self.note, self.test = conf["id"], conf["name"], conf.get("note", ""), test
+        self.cam = live_server.Camera(conf)
+        self.finder, self.sure, self.last, self.count, self.event = Finder(model), Confidence("fire"), None, 0, None
+        self.lock = threading.Lock()
+
+    def look(self):
+        frame, state, t = self.cam.frame, self.cam.state(), time.time()
+        seconds, self.last = min(2, t - self.last) if self.last else EVERY, t
+        base = {"id": self.id, "state": state, "at": int(t * 1000)}
+        if state == "live" and not frame:
+            return None                                     # 新的一张还没到
+        if state != "live":
+            with self.lock:
+                self.sure.see(None, seconds)                # 看不清：把握停住
+                return {**base, "confidence": round(self.sure.value), "level": self.sure.level, "who": WHO.get(self.sure.level, [])}
+        self.cam.frame = None
+        img = cv2.imdecode(np.frombuffer(frame[1], np.uint8), cv2.IMREAD_COLOR)
+        start = time.time()
+        r = self.finder.look(img)
+        with self.lock:
+            level = self.sure.see(r["like"], seconds)
+            self.note_event(level, r, t)
+            out = {**base, **r, "ms": round((time.time() - start) * 1000), "confidence": round(self.sure.value), "level": level, "who": WHO.get(level, []), "event": self.event}
+        if self.test:                                       # 只有演示视频才给图；真摄像头永远不给
+            small = cv2.resize(img, (560, round(img.shape[0] * 560 / img.shape[1])))
+            out["picture"] = "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", small, [1, 70])[1]).decode()
+        return out
+
+    def note_event(self, level, r, t):
+        """按需求框架第五节的格式记这一件事。"""
+        if level is None:
+            self.event = None
+            return
+        if self.event is None:
+            self.count += 1
+            self.event = {"id": f"{time.strftime('%m%d')}-{self.id}-{self.count:02d}", "type": "fire", "level": level, "confidence": 0, "camera": self.id, "place": self.name, "start": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "began": t, "seconds": 0, "detail": "", "state": "new"}
+        self.event.update(level=level, confidence=round(self.sure.value), seconds=round(t - self.event["began"]))
+        if r["box"]:
+            self.event["detail"] = place(r["box"]) + "疑似有火苗"
+
+    def answer(self, real):
+        with self.lock:
+            self.sure.answer(real)
+            if not real:
+                self.event = None
+            elif self.event:
+                self.event["state"] = "taken"
+
+
+class Hub:
+    def __init__(self, watches):
+        self.watches, self.pages, self.lock = watches, set(), threading.Lock()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        while True:
+            start = time.time()
+            for w in self.watches:
+                if (data := w.look()) is None:
+                    continue
+                text = f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+                with self.lock:
+                    for q in self.pages:
+                        if not q.full():
+                            q.put_nowait(text)
+            time.sleep(max(.01, EVERY - (time.time() - start)))
+
+
+def handler(hub):
+    kinds = {"/": ("index.html", "text/html"), "/fire.js": ("fire.js", "text/javascript"), "/fire.css": ("fire.css", "text/css")}
+    names = {w.id: w for w in hub.watches}
+
+    class Handler(SimpleHTTPRequestHandler):
+        def reply(self, body, kind="application/json", code=200):
+            self.send_response(code)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in kinds:
+                return self.reply((ROOT / kinds[path][0]).read_bytes(), kinds[path][1])
+            if path == "/api/cameras":
+                return self.reply(json.dumps([{"id": w.id, "name": w.name, "note": w.note, "test": w.test} for w in hub.watches], ensure_ascii=False).encode())
+            if path == "/api/fire":
+                return self.stream()
+            self.send_error(404)
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            # 只收本页面发来的 JSON，别的网站点不了
+            if self.path != "/api/answer" or self.headers.get("Content-Type") != "application/json":
+                return self.send_error(404)
+            try:
+                data = json.loads(self.rfile.read(min(1000, int(self.headers.get("Content-Length", 0)))))
+                names[data["id"]].answer(data["real"] is True)
+            except (ValueError, KeyError, TypeError):
+                return self.send_error(400)
+            self.reply(b"{}")
+
+        def stream(self):
+            q = queue.Queue(40)
+            with hub.lock:
+                hub.pages.add(q)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                while True:
+                    try: self.wfile.write(q.get(timeout=5))
+                    except queue.Empty: self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                with hub.lock:
+                    hub.pages.discard(q)
+
+        def log_message(self, *a):
+            pass
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=47850)
+    a = ap.parse_args()
+    path = ROOT / "models" / "fire.onnx"
+    if not path.exists():
+        sys.exit("没有模型，下载办法见 fire/README.md。")
+    real = ROOT / "cameras.json"
+    if real.exists():
+        confs, test = json.loads(real.read_text(encoding="utf-8")), False
+    else:
+        import make_demo
+        print("没有 cameras.json，先放演示视频。第一次要造视频，等十几秒。", flush=True)
+        make_demo.build()
+        confs, test = DEMO, True
+    model = Model(path)
+    hub = Hub([Watch(c, model, test) for c in confs])
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), handler(hub))
+    server.daemon_threads = True
+    print(f"打开 http://127.0.0.1:{a.port}/  共 {len(confs)} 路", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

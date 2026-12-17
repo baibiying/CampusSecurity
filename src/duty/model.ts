@@ -12,7 +12,20 @@ export interface Landmark {
   lat: number
 }
 
-export type IncidentKind = 'fire' | 'crush'
+export type IncidentKind = 'fire' | 'crush' | 'guard'
+
+/** 安保异常的两种样子：岗位上没有人，或者人在但一直看手机。 */
+export type GuardBehavior = 'absent' | 'phone'
+
+export function kindLabel(kind: IncidentKind) {
+  if (kind === 'fire') return '纵火'
+  if (kind === 'crush') return '人员踩踏'
+  return '安保异常'
+}
+
+export function guardLabel(guard?: GuardBehavior) {
+  return guard === 'phone' ? '玩手机' : '不在岗'
+}
 
 export const campusCameras: CameraDef[] = [
   { id: 'gate', name: '正门广场', place: '校门', lng: 120.70639, lat: 31.84955 },
@@ -35,9 +48,11 @@ export const campusFacts = [
 ]
 
 /** 演示用：点一下，相当于这一路监控已经认出了事件。算法本身不在这里。 */
-export const incidentTriggers: { cameraId: string; kind: IncidentKind; label: string }[] = [
+export const incidentTriggers: { cameraId: string; kind: IncidentKind; guard?: GuardBehavior; label: string }[] = [
   { cameraId: 'teach', kind: 'fire', label: '教学楼中庭纵火' },
   { cameraId: 'gym', kind: 'fire', label: '体育馆门口纵火' },
   { cameraId: 'field', kind: 'crush', label: '操场西看台踩踏' },
   { cameraId: 'canteen', kind: 'crush', label: '食堂连廊踩踏' },
+  { cameraId: 'gate', kind: 'guard', guard: 'absent', label: '正门广场不在岗' },
+  { cameraId: 'gate', kind: 'guard', guard: 'phone', label: '正门广场玩手机' },
 ]

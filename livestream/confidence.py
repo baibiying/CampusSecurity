@@ -4,7 +4,7 @@
 
     sure = Confidence("fire")
     level = sure.see(0.8, 1.0)      # 这 1 秒里看着有八成像；看不清时传 None
-    level = sure.answer(True)       # 人看过了：True 是真的，False 是误报
+    level = sure.answer(True)       # 人看过了：True 是真的，锁在最高；False 是误报或处理完，清零
 
 数字都是初始值，用模拟数据调的。换识别模型，分数的意思会变，要重调。
 """
@@ -27,10 +27,11 @@ class Confidence:
         self.up, self.down, self.top = KINDS[kind]
         self.value, self.level = 0.0, None
         self.mean, self.span = 0.0, 0.0     # 从开始像到现在，平均有多像
+        self.real = False                   # 人确认过是真的，把握就不再变
 
     def see(self, like, seconds):
         """like 是这段时间里有多像，0 到 1；0.5 是说不准，不加不减。"""
-        if like is None:                    # 看不清不等于没事：把握停住不动
+        if self.real or like is None:       # 看不清不等于没事：把握停住不动
             return self.level
         like = min(1, max(0, like))
         push = (like - .5) * 2
@@ -56,6 +57,7 @@ class Confidence:
         return new
 
     def answer(self, real):
-        """人说了算：是真的，直接到顶；误报，清零。"""
+        """人说了算：是真的，直接到顶并锁住；误报或处理完，清零重新看。"""
+        self.real = real
         self.value, self.level, self.span = (100.0, self.top, 0.0) if real else (0.0, None, 0.0)
         return self.level

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>火情识别</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="fire.css">
+</head>
+<body>
+  <header>
+    <h1>火情识别</h1>
+    <p id="status" role="status">正在连接</p>
+  </header>
+  <main>
+    <nav id="list" aria-label="全部画面"></nav>
+    <section class="view" aria-label="正在看的画面">
+      <div class="screen"><img id="picture" alt=""><div id="box"></div><p id="hidden"></p></div>
+      <p class="caption"><b id="name"></b><span id="note"></span></p>
+      <ol class="steps">
+        <li><h2>找位置</h2><p id="s1"></p></li>
+        <li><h2>模型认</h2><p id="s2"></p></li>
+        <li><h2>算把握</h2><p id="s3"></p></li>
+        <li><h2>定级别</h2><p id="s4"></p></li>
+      </ol>
+    </section>
+    <section class="sure" aria-label="把握">
+      <div class="score"><span id="value">0</span><div><b id="level"></b><p id="say"></p></div></div>
+      <canvas id="curve" role="img" aria-label="最近一分钟的把握"></canvas>
+      <h2>该通知谁</h2>
+      <ul id="who"></ul>
+      <div class="answer">
+        <button id="yes">是真的</button>
+        <button id="no">误报，清零</button>
+      </div>
+    </section>
+  </main>
+  <footer>只当辅助提醒，不能代替消防报警。119 由人打。这里只显示该通知谁，没有真的发消息。</footer>
+  <script type="module" src="fire.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import { campusCameras, type CameraDef, type IncidentKind } from './model'
+import { campusCameras, type CameraDef, type GuardBehavior, type IncidentKind } from './model'
 
 const gate = campusCameras.find((camera) => camera.id === 'gate') ?? campusCameras[0]
 
@@ -52,23 +52,18 @@ export function alertNotice(grade: AlertGrade, notify: NotifyTargets) {
 }
 
 /**
- * 现场分级用能看见的量，不用综合百分比。
- * 纵火看蔓延半径（米）：还在一处是轻，蔓延开是中，再扩大是重。
- * 踩踏看这一处的人数：能疏开是轻，开始叠在一起是中，堆得更高是重。
+ * 轻中重看模型对这一帧的置信度，纵火、踩踏、安保异常用同一套线。
+ * 米数、人数、分钟只描述现场，不决定等级。
  */
 export interface AlertThresholds {
-  fireMid: number
-  fireHeavy: number
-  crushMid: number
-  crushHeavy: number
+  confidenceMid: number
+  confidenceHeavy: number
   notify: NotifyTargets
 }
 
 export const defaultThresholds: AlertThresholds = {
-  fireMid: 4,
-  fireHeavy: 7,
-  crushMid: 12,
-  crushHeavy: 18,
+  confidenceMid: 50,
+  confidenceHeavy: 80,
   notify: defaultNotify,
 }
 
@@ -93,15 +88,19 @@ function gradeFor(value: number, previous: AlertGrade, mid: number, heavy: numbe
 
 export interface AssumedHit {
   kind: IncidentKind
+  guard?: GuardBehavior
   severity: number
   spreadMeters: number
   people: number
+  minutes: number
+  confidence: number
   grade: AlertGrade
 }
 
 export interface ArmedWatch {
   cameraId: string
   kind: IncidentKind
+  guard?: GuardBehavior
   sinceSeq: number
   startedAt: number
 }
@@ -116,6 +115,9 @@ export interface LiveIncident {
   severity: number
   spreadMeters: number
   people: number
+  minutes: number
+  confidence: number
+  guard?: GuardBehavior
   grade: AlertGrade
   frames: number
   startedAt: number
@@ -150,6 +152,7 @@ interface Motion {
   clock: number
   spread: number
   people: number
+  minutes: number
   severity: number
   pace: number
   grade: AlertGrade
@@ -170,6 +173,7 @@ function motionFor(id: string, seq: number) {
       clock: 0,
       spread: 0,
       people: 0,
+      minutes: 0,
       severity: 0,
       pace: 0.55 + Math.random() * 0.7,
       grade: '轻',
@@ -189,25 +193,56 @@ function motionFor(id: string, seq: number) {
       const peopleStep = Math.random() < 0.82 ? 1 : 2
       state.people = clamp(state.people + (Math.random() < 0.5 ? -peopleStep : peopleStep), -3, 3)
     }
+    state.minutes = clamp(state.minutes + (Math.random() - 0.5) * 0.12 * state.pace, -0.5, 0.5)
     state.severity = clamp(state.severity + (Math.random() - 0.5) * 0.04 * state.pace, -0.08, 0.08)
   }
   state.seq = seq
   return state
 }
 
-function assume(kind: IncidentKind, motion: Motion, thresholds: AlertThresholds): AssumedHit {
+/** 假定模型已经给出这一帧的置信度。识别本身不在这里算。 */
+function modelConfidence(clock: number, noise: number) {
+  return clamp(0.32 + 0.48 * (1 - Math.exp(-clock / 240)) + noise, 0.12, 0.92)
+}
+
+function assume(
+  kind: IncidentKind,
+  motion: Motion,
+  thresholds: AlertThresholds,
+  guard?: GuardBehavior,
+): AssumedHit {
   const clock = motion.clock
+  const confidence = modelConfidence(clock, motion.severity)
+  motion.grade = gradeFor(
+    Math.round(confidence * 100),
+    motion.grade,
+    thresholds.confidenceMid,
+    thresholds.confidenceHeavy,
+    5,
+  )
   if (kind === 'fire') {
     const spread = clamp(2.4 + 6 * (1 - Math.exp(-clock / 240)) + motion.spread, 1.5, 9)
     const severity = clamp(0.16 + 0.32 * (1 - Math.exp(-clock / 240)) + motion.severity, 0.1, 0.58)
-    motion.grade = gradeFor(spread, motion.grade, thresholds.fireMid, thresholds.fireHeavy, 1)
-    return { kind, severity, spreadMeters: spread, people: 0, grade: motion.grade }
+    return { kind, severity, spreadMeters: spread, people: 0, minutes: 0, confidence, grade: motion.grade }
+  }
+  if (kind === 'guard') {
+    const minutes = clamp(0.6 + 4.5 * (1 - Math.exp(-clock / 240)) + motion.minutes, 0.4, 8)
+    const severity = clamp(0.2 + minutes / 10 + motion.severity, 0.15, 0.7)
+    return {
+      kind,
+      guard: guard ?? 'absent',
+      severity,
+      spreadMeters: 0,
+      people: 0,
+      minutes,
+      confidence,
+      grade: motion.grade,
+    }
   }
   const people = clamp(Math.round(8 + 12 * (1 - Math.exp(-clock / 240)) + motion.people), 5, 24)
   const spread = clamp(2.2 + people * 0.12 + motion.spread * 0.4, 2, 6)
   const severity = clamp(0.2 + Math.max(0, people - 8) / 30 + motion.severity, 0.12, 0.72)
-  motion.grade = gradeFor(people, motion.grade, thresholds.crushMid, thresholds.crushHeavy, 2)
-  return { kind, severity, spreadMeters: spread, people, grade: motion.grade }
+  return { kind, severity, spreadMeters: spread, people, minutes: 0, confidence, grade: motion.grade }
 }
 
 export function ingestFrames(
@@ -228,7 +263,9 @@ export function ingestFrames(
       cameraId: camera.id,
       seq,
       at,
-      recognition: watch ? assume(watch.kind, motionFor(`${camera.id}-${watch.kind}`, seq), thresholds) : null,
+      recognition: watch
+        ? assume(watch.kind, motionFor(`${camera.id}-${watch.kind}`, seq), thresholds, watch.guard)
+        : null,
     }
   })
 
@@ -248,6 +285,9 @@ export function ingestFrames(
         severity: frame.recognition.severity,
         spreadMeters: frame.recognition.spreadMeters,
         people: frame.recognition.people,
+        minutes: frame.recognition.minutes,
+        confidence: frame.recognition.confidence,
+        guard: frame.recognition.guard,
         grade: frame.recognition.grade,
         frames: watch ? seq - watch.sinceSeq + 1 : 1,
         startedAt: watch?.startedAt ?? frame.at,
