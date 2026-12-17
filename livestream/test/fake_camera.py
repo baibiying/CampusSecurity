@@ -56,6 +56,7 @@ def scene(name, t):
             person(img, 330, int(520 - 215 * np.sin(k * np.pi)), 250, (60, 60, 60), swing=.4 * np.sin(t * 4), up=k < .6)
     elif name == "freeze":
         person(img, 350, 520, 320, (140, 80, 40), swing=.1 * np.sin(min(t, 10)))
+    cv2.putText(img, time.strftime("%H:%M:%S", time.gmtime(36000 + int(t))), (W - 178, 30), cv2.FONT_HERSHEY_SIMPLEX, .9, (255, 255, 255), 2, cv2.LINE_AA)
     return img
 
 

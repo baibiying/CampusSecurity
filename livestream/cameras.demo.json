@@ -1,5 +1,8 @@
 [
-  { "id": "gate", "name": "正门岗（模拟）", "url": "demo/post.mp4" },
-  { "id": "stairs", "name": "教学楼楼梯口（模拟）", "url": "demo/stairs.mp4" },
-  { "id": "wall", "name": "西侧围墙（模拟）", "url": "demo/wall.mp4" }
+  { "id": "gate", "name": "正门岗（模拟）", "url": "demo/post.mp4",
+    "lines": [{ "name": "岗位", "points": [[128, 208], [469, 208], [469, 816], [128, 816], [128, 208]] }] },
+  { "id": "stairs", "name": "教学楼楼梯口（模拟）", "url": "demo/stairs.mp4",
+    "lines": [{ "name": "楼梯", "points": [[85, 573], [915, 573]] }, { "points": [[85, 663], [915, 663]] }, { "points": [[85, 753], [915, 753]] }, { "points": [[85, 843], [915, 843]] }, { "points": [[85, 934], [915, 934]] }] },
+  { "id": "wall", "name": "西侧围墙（模拟）", "url": "demo/wall.mp4",
+    "lines": [{ "name": "墙顶", "points": [[0, 521], [1000, 521]] }, { "points": [[0, 816], [1000, 816]] }] }
 ]

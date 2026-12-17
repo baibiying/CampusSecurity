@@ -1,6 +1,8 @@
-// 直播页：一条连接收所有摄像头的关节点，画成火柴人。后台不发图片，这里也没有图片。
+// 直播页：一条连接收所有摄像头的关节点，画成人偶。后台不发图片，这里也没有图片。
+// 网址后面加 ?style=line 可以换回火柴人线条，用来对比。
 // 一条连接很要紧：浏览器对同一个网址最多开 6 条，一路一条的话，6 个校门就把它占满，别的请求会卡住。
-const BONES = [[0, 1], [1, 3], [1, 4], [3, 5], [5, 7], [4, 6], [6, 8], [1, 2], [2, 9], [2, 10], [9, 11], [11, 13], [10, 12], [12, 14]];
+import { drawBody, drawLines } from './body.js';
+const one = new URLSearchParams(location.search).get('style') === 'line' ? drawLines : drawBody;
 const WORDS = { off: '断线了', frozen: '画面定住了', blind: '看不清', wait: '正在连接' };
 const $ = (s, el = document) => el.querySelector(s);
 const cams = new Map();
@@ -21,25 +23,41 @@ function draw(canvas, cam) {
   const ratio = cam.ratio, vw = Math.min(w, h * ratio), vh = vw / ratio, ox = (w - vw) / 2, oy = (h - vh) / 2;
   const at = (p) => [ox + (p[0] / 1000) * vw, oy + (p[1] / 1000) * vh];
   g.strokeStyle = 'rgba(233,242,236,.14)'; g.lineWidth = 1; g.strokeRect(ox + .5, oy + .5, vw - 1, vh - 1);
-  g.lineCap = 'round'; g.strokeStyle = g.fillStyle = '#e9f2ec';
-  for (const man of cam.people) {
-    const seen = man.filter(Boolean);
-    if (seen.length < 4) continue;
-    const ys = seen.map((p) => p[1]), tall = ((Math.max(...ys) - Math.min(...ys)) / 1000) * vh;
-    g.lineWidth = Math.max(1.5, tall / 42);
-    for (const [a, b] of BONES) if (man[a] && man[b]) { g.beginPath(); g.moveTo(...at(man[a])); g.lineTo(...at(man[b])); g.stroke(); }
-    if (man[0]) { g.beginPath(); g.arc(...at(man[0]), Math.max(3, tall / 15), 0, 7); g.fill(); }
+  // 参照线：岗位、墙顶这些，装的时候人工画一次，不是从画面里来的
+  g.font = `${Math.max(11, vw / 46)}px "PingFang SC", sans-serif`; g.textAlign = 'left';
+  for (const { name, points } of cam.lines) {
+    g.strokeStyle = 'rgba(233,242,236,.38)'; g.fillStyle = 'rgba(233,242,236,.62)'; g.lineWidth = Math.max(1, vw / 400);
+    g.beginPath(); for (const p of points) g.lineTo(...at(p)); g.stroke();
+    if (name && vw > 260) { const [x, y] = at(points[0]); g.fillText(name, x + 6, y - 7); }
   }
+  // 站得靠下的人离镜头近，后画。脚常被挡住，所以用脖子的位置加身高来估
+  const list = [...cam.shown.values()].map((m) => ({ id: m.id, s: (m.size / 1000) * vh, p: m.joints.map((j) => j && at(j)) }));
+  const foot = ({ s, p }) => (p[1] ? p[1][1] + s * 3 : Math.max(...p.filter(Boolean).map((j) => j[1])));
+  for (const { id, s, p } of list.sort((x, y) => foot(x) - foot(y))) one(g, p, s, id);
+}
+
+// 识别一秒 10 次，屏幕一秒 60 次，中间的位置补出来，动作才顺
+function glide(cam, dt) {
+  const k = 1 - Math.exp(-dt / 70), now = new Set();
+  for (const { id, size, joints } of cam.people) {
+    now.add(id);
+    const old = cam.shown.get(id);
+    cam.shown.set(id, { id, size, joints: joints.map((j, i) => { const o = old?.joints[i]; return j && o ? [o[0] + (j[0] - o[0]) * k, o[1] + (j[1] - o[1]) * k] : j; }) });
+  }
+  for (const id of cam.shown.keys()) if (!now.has(id)) cam.shown.delete(id);
 }
 
 // 太久没收到消息，也不能继续显示"正常"
 const stateOf = (cam) => (!linked || (cam.seen && performance.now() - cam.seen > 6000) ? (cam.seen ? 'off' : 'wait') : cam.state);
 
-function paint() {
+let before = performance.now();
+function paint(time) {
   let bad = 0, wait = 0;
+  const dt = Math.min(200, Math.max(0, time - before)); before = time;
   for (const cam of cams.values()) {
     const state = stateOf(cam), text = state === 'live' ? `${cam.people.length} 人` : WORDS[state];
     if (state === 'wait') wait++; else if (state !== 'live') bad++;
+    glide(cam, dt);
     draw(cam.canvas, cam);
     set(cam.label, text, state !== 'live');
     if (cam.id === picked) { draw($('#main canvas'), cam); set($('#name'), cam.name); set($('#info'), text, state !== 'live'); }
@@ -56,11 +74,11 @@ function pick(id) { picked = id; for (const c of cams.values()) c.button.setAttr
 async function start() {
   let list;
   try { list = await (await fetch('api/cameras')).json(); } catch { set($('#sum'), '连不上校内小电脑，3 秒后再试', true); return setTimeout(start, 3000); }
-  for (const { id, name } of list) {
+  for (const { id, name, lines } of list) {
     const button = document.createElement('button'), canvas = document.createElement('canvas'), bar = document.createElement('div'), b = document.createElement('b'), label = document.createElement('span');
     bar.className = 'bar'; b.textContent = name; bar.append(b, label); button.append(canvas, bar); button.onclick = () => pick(id);
     $('#wall').append(button);
-    cams.set(id, { id, name, button, canvas, label, state: 'wait', people: [], ratio: 1.22, seen: 0 });
+    cams.set(id, { id, name, button, canvas, label, state: 'wait', people: [], shown: new Map(), lines, ratio: 1.22, seen: 0 });
   }
   if (list.length) pick(list[0].id);
   const live = new EventSource('api/live');
@@ -73,6 +91,6 @@ async function start() {
     if (m.state === 'live') { cam.people = m.people; cam.ratio = m.ratio; }
   };
   window.cams = cams;                           // 给自测读数用
-  paint();
+  requestAnimationFrame(paint);
 }
 start();

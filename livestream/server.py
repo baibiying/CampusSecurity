@@ -6,11 +6,13 @@
 import argparse, json, queue, shutil, struct, subprocess, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from track import Tracker
 
 ROOT = Path(__file__).resolve().parent
 FPS = 10          # 每秒看几张
-STALL = 5         # 几秒没有新画面算断线；画面几秒不变算定住
-STILL = "-55dB"   # 变化小到多少算"不变"。到现场要调：夜里画面干净，可能本来就几乎不动
+STALL = 5         # 几秒没有新画面算断线
+STILL = 10        # 画面几秒不变算定住
+SAME = "-65dB"    # 变化小到多少算"不变"。能看出画面角上的时间在走；录像机没开时间显示的，到现场要重调
 now = lambda: int(time.time() * 1000)
 
 
@@ -38,6 +40,7 @@ class Pose:
 class Camera:
     def __init__(self, conf):
         self.id, self.name, self.url = conf["id"], conf["name"], conf["url"]
+        self.lines, self.tracker = conf.get("lines", []), Tracker()
         self.listen = conf.get("listen", False)   # 只在自测时用：等别人推过来
         self.frame = None                         # 只留最新一张 (收到的时刻, jpeg)
         self.got = 0                              # 上次收到画面的时间
@@ -54,7 +57,7 @@ class Camera:
             before, u = ["-f", "avfoundation", "-framerate", "30", "-video_size", "1280x720"], u[4:]
         else:                                     # 视频文件，循环放
             before = ["-re", "-stream_loop", "-1"]
-        return ["ffmpeg", "-nostdin", "-loglevel", "info", "-nostats", *before, "-i", u, "-an", "-vf", f"fps={FPS},scale='min(960,iw)':-2,freezedetect=n={STILL}:d={STALL}", "-q:v", "4", "-f", "mjpeg", "-"]
+        return ["ffmpeg", "-nostdin", "-loglevel", "info", "-nostats", *before, "-i", u, "-an", "-vf", f"fps={FPS},scale='min(960,iw)':-2,freezedetect=n={SAME}:d={STILL}", "-q:v", "4", "-f", "mjpeg", "-"]
 
     def pull(self):
         wait = 1
@@ -111,7 +114,7 @@ class Hub:
                     cam.frame, busy = None, True
                     r = self.pose.find(frame[1])
                     if "people" in r:
-                        self.send({"id": cam.id, "state": "live", "at": frame[0], "ratio": r["ratio"], "people": r["people"]})
+                        self.send({"id": cam.id, "state": "live", "at": frame[0], "ratio": r["ratio"], "people": cam.tracker.update(r["people"], r["ratio"], time.time())})
                         told[cam.id] = ("live", time.time())
                         continue
                     state = "blind"               # 有画面但识别不了，不能当成没事
@@ -124,16 +127,16 @@ class Hub:
 
 
 def handler(hub):
-    files = {"/": "index.html", "/live.js": "live.js", "/live.css": "live.css"}
+    files = {"/": "index.html", "/live.js": "live.js", "/live.css": "live.css", "/body.js": "body.js"}
 
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             path = self.path.split("?")[0]
-            if path == "/api/cameras":            # 只给编号和名字，不给地址和密码
-                return self.reply(json.dumps([{"id": c.id, "name": c.name} for c in hub.cameras], ensure_ascii=False).encode(), "application/json")
+            if path == "/api/cameras":            # 只给编号、名字和参照线，不给地址和密码
+                return self.reply(json.dumps([{"id": c.id, "name": c.name, "lines": c.lines} for c in hub.cameras], ensure_ascii=False).encode(), "application/json")
             if path == "/api/live":
                 return self.stream()
-            if path in files:                     # 只给这三个文件，别的都拿不到
+            if path in files:                     # 只给这几个文件，别的都拿不到
                 kind = {"html": "text/html", "js": "text/javascript", "css": "text/css"}[files[path].split(".")[-1]]
                 return self.reply((ROOT / files[path]).read_bytes(), kind)
             self.send_error(404)
