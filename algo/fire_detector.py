@@ -12,6 +12,10 @@ bright and "hot" (red channel).  A window of recent frames then checks that:
 Only when all of these hold together is the confidence high.  A static bright
 lamp, a red hat or a bright object that merely translates fails the centre
 anchor / flicker / area-oscillation gates.
+
+Once a bright flame-coloured core shows centre-anchored flicker/area spread
+over the recent few frames, the fire source is recognised and the confidence
+is set straight to 1.0 (highest) on that frame — no gradual EMA warm-up.
 """
 from __future__ import annotations
 
@@ -32,6 +36,19 @@ ANALYSIS_WIDTH = 960
 # Temporal window (consecutive source frames).
 WINDOW = 15
 MIN_VALID_RATIO = 0.7
+
+# 立即判定为最高置信度（1.0）的参数：最近几帧同时出现高亮高饱和火焰核心，
+# 且短窗口内存在围绕中心的闪烁/面积涨落，则当帧直接置顶。
+INSTANT_CONFIRM_FRAMES = 2
+INSTANT_WINDOW = 5
+INSTANT_MIN_VALID = 4
+INSTANT_DRIFT_MAX = 0.08
+INSTANT_IOU_MIN = 0.80
+INSTANT_AREA_STEP_MAX = 0.60
+INSTANT_CB_MIN = 0.55
+INSTANT_TEMP_MIN = 0.80
+INSTANT_RG_MIN = 0.14
+INSTANT_SAT_MIN = 0.45
 
 
 def _clamp(v: float) -> float:
@@ -110,6 +127,58 @@ class FireDetector:
                         "cb": cb, "temp": temp, "rg": rg, "sat": sat, "patch": patch}
         return best
 
+    # ---- instant recognition of a fire source / bright flame light ----
+    @staticmethod
+    def _is_strong_flame(c: dict | None, w: int, h: int) -> bool:
+        """Bright high-saturation warm core (fire / bright flame light)."""
+        if c is None:
+            return False
+        if c["y"] <= 2 or c["x"] <= 2 or c["x"] + c["bw"] >= w - 2 or c["y"] + c["bh"] >= h - 2:
+            return False
+        return (c["cb"] >= INSTANT_CB_MIN and c["temp"] >= INSTANT_TEMP_MIN and
+                c["rg"] >= INSTANT_RG_MIN and c["sat"] >= INSTANT_SAT_MIN)
+
+    def _instant_fire(self) -> bool:
+        """Return True on the very frame a fire source is recognised.
+
+        Requires the last few frames to all show a strong bright flame core,
+        plus short-window flicker / area oscillation anchored near the centre
+        (which rejects static lamps, red hats and translating bright objects).
+        """
+        recent = list(self.window)[-INSTANT_CONFIRM_FRAMES:]
+        if len(recent) < INSTANT_CONFIRM_FRAMES:
+            return False
+        if not all(self._is_strong_flame(c, self.window_w, self.window_h) for c in recent):
+            return False
+        win = list(self.window)[-INSTANT_WINDOW:]
+        valid = [c for c in win if c is not None]
+        if len(valid) < INSTANT_MIN_VALID:
+            return False
+        areas = np.array([c["area"] for c in valid], dtype=float)
+        mean_area = float(areas.mean())
+        area_cv = float(areas.std() / (mean_area + 1e-6))
+        cxs = np.array([c["cx"] for c in valid])
+        cys = np.array([c["cy"] for c in valid])
+        drift = float(np.hypot(cxs - np.median(cxs), cys - np.median(cys)).mean() /
+                      (math.sqrt(mean_area) + 1e-6))
+        if drift > INSTANT_DRIFT_MAX:
+            return False
+        # 相邻帧候选框需保持同一位置/尺度的连续变化：跳变到另一物体
+        # （如画面中行人/杂物突然成为最佳候选）不算火源。
+        for a, b in zip(valid[:-1], valid[1:]):
+            if abs(b["area"] - a["area"]) / (min(a["area"], b["area"]) + 1e-6) > INSTANT_AREA_STEP_MAX:
+                return False
+            ix1, iy1 = max(a["x"], b["x"]), max(a["y"], b["y"])
+            ix2 = min(a["x"] + a["bw"], b["x"] + b["bw"])
+            iy2 = min(a["y"] + a["bh"], b["y"] + b["bh"])
+            inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+            union = a["bw"] * a["bh"] + b["bw"] * b["bh"] - inter
+            if inter / float(union + 1e-6) < INSTANT_IOU_MIN:
+                return False
+        flick = float(np.mean([np.abs(a["patch"] - b["patch"]).mean()
+                               for a, b in zip(valid[:-1], valid[1:])]))
+        return (flick >= 0.015 and area_cv >= 0.012) or (area_cv >= 0.020 and flick >= 0.010)
+
     # ---- temporal window scoring ----
     def _window_confidence(self) -> tuple[float, dict]:
         valid = [c for c in self.window if c is not None]
@@ -166,8 +235,24 @@ class FireDetector:
         self.prev = cand
         self.window.append(cand)
         confidence_raw, metrics = self._window_confidence()
-        # Light smoothing avoids a single-frame dropout resetting the alert.
-        self.ema = 0.62 * self.ema + 0.38 * confidence_raw
+        # 识别到火源/亮光即当帧置为最高置信度：不做 EMA 渐进抬升；
+        # 命中后把 EMA 也顶到 1.0，避免下一帧瞬间掉回 0 造成告警闪烁。
+        instant = self._instant_fire()
+        if instant:
+            self.ema = 1.0
+            # 立即命中时 15 帧大窗口可能还没填满，用当前候选补全展示指标。
+            if not metrics and cand is not None:
+                recent = [c for c in list(self.window)[-INSTANT_WINDOW:] if c is not None]
+                flick = float(np.mean([np.abs(a["patch"] - b["patch"]).mean()
+                                       for a, b in zip(recent[:-1], recent[1:])])) if len(recent) > 1 else 0.0
+                areas = np.array([c["area"] for c in recent], dtype=float)
+                area_cv = float(areas.std() / (float(areas.mean()) + 1e-6)) if len(recent) else 0.0
+                metrics = {"center_brightness": cand["cb"], "temperature": cand["temp"],
+                           "red_green": cand["rg"], "saturation": cand["sat"],
+                           "flicker": flick, "area_oscillation": area_cv,
+                           "centroid_drift": 0.0, "spread_ratio": 0.0}
+        else:
+            self.ema = 0.62 * self.ema + 0.38 * confidence_raw
         conf = self.ema
         box = None
         if cand is not None:
