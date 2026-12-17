@@ -1,5 +1,15 @@
 import type { IncidentKind } from './model'
 
+/** 底部画面条用的对照画面，不是永联校区此刻的信号。同一地点的四路共用一路画面。 */
+export const placeFeeds: Record<string, { src: string; title: string }> = {
+  gate: { src: '/footage/feed-yard.jpg', title: '楼顶活动' },
+  teach: { src: '/footage/feed-class.jpg', title: '教室' },
+  field: { src: '/footage/feed-track.jpg', title: '操场跑道' },
+  gym: { src: '/footage/feed-track.jpg', title: '操场跑道' },
+  canteen: { src: '/footage/feed-hall.jpg', title: '教学楼走廊' },
+  library: { src: '/footage/feed-hall.jpg', title: '教学楼走廊' },
+}
+
 /** 对照用的画面，不是永联校区自己的信号。 */
 export const monitorFootage: Record<
   IncidentKind,

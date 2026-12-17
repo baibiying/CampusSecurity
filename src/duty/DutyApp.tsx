@@ -2,43 +2,41 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   campusCameras,
   campusFacts,
+  campusPlaces,
   campusView,
+  eventKinds,
+  facingLabel,
   guardLabel,
-  incidentTriggers,
   kindLabel,
   type GuardBehavior,
   type IncidentKind,
 } from './model'
 import {
-  alertNotice,
-  crowdLayers,
   defaultThresholds,
-  formatClock,
-  formatDuration,
   ingestFrames,
-  notifyLabel,
   notifyOptions,
   type AlertThresholds,
   type ArmedWatch,
   type LiveIncident,
 } from './live'
-import { monitorFootage } from './footage'
-import { GuardIcon, RealMap } from './RealMap'
+import { monitorFootage, placeFeeds } from './footage'
+import { EventGlyph, RealMap } from './RealMap'
 
 export function DutyApp() {
   const [armed, setArmed] = useState<ArmedWatch[]>(() => {
     const startedAt = Date.now()
     return [
-      { cameraId: 'teach', kind: 'fire', sinceSeq: 0, startedAt },
-      { cameraId: 'field', kind: 'crush', sinceSeq: 0, startedAt },
-      { cameraId: 'gate', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
+      { cameraId: 'teach-south', kind: 'fire', sinceSeq: 0, startedAt },
+      { cameraId: 'field-west', kind: 'crush', sinceSeq: 0, startedAt },
+      { cameraId: 'gate-south', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
     ]
   })
   const [seq, setSeq] = useState(1)
-  const [selectedCam, setSelectedCam] = useState('teach')
+  const [selectedCam, setSelectedCam] = useState('teach-south')
   const [panel, setPanel] = useState<null | 'campus' | 'threshold'>(null)
   const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
+  const [feedId, setFeedId] = useState<string | null>(null)
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -63,6 +61,18 @@ export function DutyApp() {
   }, [incidents])
   const frameOf = (id: string) => frames.find((frame) => frame.cameraId === id)
   const latest = frames[0]
+
+  const openFeed = (cameraId: string) => {
+    setSelectedCam(cameraId)
+    const incident = incidents.find((item) => item.cameraId === cameraId)
+    if (incident) {
+      setFeedId(null)
+      setMonitor(incident)
+      return
+    }
+    setMonitor(null)
+    setFeedId(cameraId)
+  }
 
   const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
     setSelectedCam(cameraId)
@@ -101,20 +111,57 @@ export function DutyApp() {
       <div className="duty-body">
         <aside className="sim">
           <h3>监控接入</h3>
-          <p>六路画面一直在进。识别算法还没接，点一下等于这一路已经认出事件，后面的帧会继续改地图上的火势、人群和安保异常。</p>
-          {incidentTriggers.map((item) => {
-            const on = armed.some(
-              (watch) => watch.cameraId === item.cameraId && watch.kind === item.kind && watch.guard === item.guard,
-            )
+          <p>
+            每个地点有东、南、西、北四路摄像头，画面一直在进。识别算法还没接。先点朝向，再点事件图标，地图上这一路的位置就会出现这件事。再点一次同一个图标就结束。
+          </p>
+          {campusPlaces.map((place, index) => {
+            const cameras = campusCameras.filter((camera) => camera.placeId === place.id)
+            const camera =
+              cameras.find((item) => item.id === selectedCam) ??
+              cameras.find((item) => armed.some((watch) => watch.cameraId === item.id)) ??
+              cameras[0]
+            const watch = armed.find((item) => item.cameraId === camera.id)
+            const live = cameras.some((item) => armed.some((itemWatch) => itemWatch.cameraId === item.id))
             return (
-              <button
-                key={item.label}
-                type="button"
-                className={on ? 'on' : ''}
-                onClick={() => toggle(item.cameraId, item.kind, item.guard)}
-              >
-                {on ? `结束 · ${item.label}` : item.label}
-              </button>
+              <div key={place.id} className={`cam-row ${live ? 'live' : ''} ${camera.id === selectedCam ? 'picked' : ''}`}>
+                <button type="button" className="place" onClick={() => setSelectedCam(camera.id)}>
+                  <i>{index + 1}</i>
+                  {place.name}
+                </button>
+                <div className="facing-picks">
+                  {cameras.map((item) => {
+                    const itemWatch = armed.find((itemWatch) => itemWatch.cameraId === item.id)
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`${item.id === camera.id ? 'picked' : ''} ${itemWatch ? 'live' : ''}`}
+                        aria-label={`${place.name}${facingLabel(item.facing)}`}
+                        onClick={() => setSelectedCam(item.id)}
+                      >
+                        {facingLabel(item.facing)}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="kind-picks">
+                  {eventKinds.map((item) => {
+                    const on = watch?.kind === item.kind && watch.guard === item.guard
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        className={on ? 'on' : ''}
+                        aria-label={on ? `结束 · ${camera.name}${item.label}` : `${camera.name}${item.label}`}
+                        title={on ? `结束${item.label}` : item.label}
+                        onClick={() => toggle(camera.id, item.kind, item.guard)}
+                      >
+                        <EventGlyph kind={item.kind} guard={item.guard} />
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             )
           })}
         </aside>
@@ -131,97 +178,40 @@ export function DutyApp() {
             onPick={setSelectedCam}
             onOpen={setMonitor}
           />
-          {monitor ? null : (
+          {monitor || feedId ? null : (
             <div className="ticker">
               最新帧 {latest ? new Date(latest.at).toLocaleTimeString('zh-CN', { hour12: false }) : ''} · 第 {seq} 帧
               {incidents.length
-                ? ` · ${incidents.map((item) => `${item.name}${item.kind === 'guard' ? guardLabel(item.guard) : kindLabel(item.kind)}`).join('、')}`
+                ? ` · ${incidents.map((item) => `${item.name} ${item.kind === 'guard' ? guardLabel(item.guard) : kindLabel(item.kind)}`).join('、')}`
                 : ' · 暂无事件'}
             </div>
           )}
           {monitor ? <Monitor incident={monitor} onClose={() => setMonitor(null)} /> : null}
+          {!monitor && feedId ? (
+            <CameraFeed cameraId={feedId} onClose={() => setFeedId(null)} />
+          ) : null}
         </section>
-
-        <aside className={`inbox ${incidents.length ? 'busy' : ''}`}>
-          <h3>地图上的实况</h3>
-          <p className="notice-rule">
-            轻通知{notifyLabel(thresholds.notify.轻)}，中通知{notifyLabel(thresholds.notify.中)}，重通知
-            {notifyLabel(thresholds.notify.重)}。
-          </p>
-          {incidents.length === 0 ? (
-            <div className="inbox-empty">
-              <strong>画面在传，还没有事件</strong>
-              <p>某一路认出纵火、踩踏或安保异常后，出事地点会按后续帧变。</p>
-            </div>
-          ) : (
-            incidents.map((item) => {
-              const notice = alertNotice(item.grade, thresholds.notify)
-              return (
-              <article key={item.id} className="task">
-                <div className="task-top">
-                  <strong>{kindLabel(item.kind)}</strong>
-                  <span>第 {item.frames} 帧</span>
-                </div>
-                <p className={`notice ${notice.tone}`}>
-                  {notice.grade} · 通知{notice.who}
-                </p>
-                <p>
-                  {item.name}
-                  {` · 置信度 ${Math.round(item.confidence * 100)}%`}
-                  {item.kind === 'fire'
-                    ? ` · 蔓延 ${item.spreadMeters.toFixed(0)} 米`
-                    : item.kind === 'crush'
-                      ? ` · 约 ${item.people} 人 · 堆叠 ${crowdLayers(item.people)} 层`
-                      : ` · ${guardLabel(item.guard)}`}
-                </p>
-                <p className="warn-line">
-                  {formatClock(item.startedAt)} 开始 · 已持续 {formatDuration(item.updatedAt - item.startedAt)}
-                </p>
-                <div className="task-ops">
-                  <button type="button" onClick={() => setMonitor(item)}>
-                    看监控画面
-                  </button>
-                  <button type="button" onClick={() => toggle(item.cameraId, item.kind, item.guard)}>
-                    这路不再报
-                  </button>
-                </div>
-              </article>
-              )
-            })
-          )}
-        </aside>
       </div>
 
       <footer className="film">
-        {campusCameras.map((camera, index) => {
+        {campusCameras.map((camera) => {
           const hit = frameOf(camera.id)?.recognition
           return (
             <button
               key={camera.id}
               type="button"
               className={`thumb ${selectedCam === camera.id ? 'on' : ''} ${hit ? 'alert' : ''}`}
-              onClick={() => setSelectedCam(camera.id)}
+              aria-label={`打开${camera.name}监控画面`}
+              onClick={() => openFeed(camera.id)}
             >
               <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
+                <img src={placeFeeds[camera.placeId].src} alt="" />
                 <i className="scan" />
                 <b>#{seq}</b>
-                {hit?.kind === 'fire' ? <span className="feed-mark flame-mark" /> : null}
-                {hit?.kind === 'crush' ? (
-                  <span className="feed-crowd">
-                    <Person />
-                    <Person />
-                    <Person />
-                  </span>
-                ) : null}
-                {hit?.kind === 'guard' ? (
-                  <span className="feed-guard">
-                    <GuardIcon className="guard-icon" />
-                  </span>
-                ) : null}
               </div>
               <em>
-                {index + 1} {camera.name}
-                {hit ? ` · ${hit.kind === 'guard' ? guardLabel(hit.guard) : kindLabel(hit.kind)}` : ' · 在传'}
+                {camera.name}
+                {hit ? <EventGlyph kind={hit.kind} guard={hit.guard} /> : ' · 在传'}
               </em>
             </button>
           )
@@ -353,6 +343,24 @@ function ThresholdDialog({
   )
 }
 
+function CameraFeed({ cameraId, onClose }: { cameraId: string; onClose: () => void }) {
+  const camera = campusCameras.find((item) => item.id === cameraId)
+  const feed = camera ? placeFeeds[camera.placeId] : undefined
+  if (!camera || !feed) return null
+  return (
+    <div className="monitor">
+      <header>
+        <strong>{camera.name}</strong>
+        <button type="button" onClick={onClose}>
+          关
+        </button>
+      </header>
+      <img src={feed.src} alt={feed.title} />
+      <p>对照用的画面，不是永联校区此刻的信号。{feed.title}。</p>
+    </div>
+  )
+}
+
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
   if (incident.kind === 'guard') {
     const behavior = guardLabel(incident.guard)
@@ -415,14 +423,5 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
         </a>
       </p>
     </div>
-  )
-}
-
-function Person() {
-  return (
-    <svg className="person-icon" viewBox="0 0 20 32" aria-hidden>
-      <circle cx="10" cy="5.5" r="3.4" />
-      <path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" />
-    </svg>
   )
 }

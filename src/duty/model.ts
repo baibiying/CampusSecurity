@@ -1,5 +1,27 @@
+/** 同一地点的摄像头用朝向区分，比如东、南、西、北。 */
+export type Facing = 'east' | 'south' | 'west' | 'north'
+
+export const facingOrder: Facing[] = ['east', 'south', 'west', 'north']
+
+export function facingLabel(facing: Facing) {
+  if (facing === 'east') return '东'
+  if (facing === 'south') return '南'
+  if (facing === 'west') return '西'
+  return '北'
+}
+
+export interface PlaceDef {
+  id: string
+  name: string
+  lng: number
+  lat: number
+  facings: Facing[]
+}
+
 export interface CameraDef {
   id: string
+  placeId: string
+  facing: Facing
   name: string
   place: string
   lng: number
@@ -27,14 +49,37 @@ export function guardLabel(guard?: GuardBehavior) {
   return guard === 'phone' ? '玩手机' : '不在岗'
 }
 
-export const campusCameras: CameraDef[] = [
-  { id: 'gate', name: '正门广场', place: '校门', lng: 120.70639, lat: 31.84955 },
-  { id: 'teach', name: '教学楼中庭', place: '教学楼', lng: 120.70662, lat: 31.84992 },
-  { id: 'field', name: '操场西看台', place: '操场', lng: 120.70605, lat: 31.84972 },
-  { id: 'gym', name: '体育馆门口', place: '体育馆', lng: 120.70695, lat: 31.84948 },
-  { id: 'canteen', name: '食堂连廊', place: '食堂', lng: 120.70678, lat: 31.85012 },
-  { id: 'library', name: '图书馆门厅', place: '图书馆', lng: 120.70622, lat: 31.85002 },
+export const campusPlaces: PlaceDef[] = [
+  { id: 'gate', name: '正门广场', lng: 120.70639, lat: 31.84955, facings: facingOrder },
+  { id: 'teach', name: '教学楼中庭', lng: 120.70662, lat: 31.84992, facings: facingOrder },
+  { id: 'field', name: '操场西看台', lng: 120.70605, lat: 31.84972, facings: facingOrder },
+  { id: 'gym', name: '体育馆门口', lng: 120.70695, lat: 31.84948, facings: facingOrder },
+  { id: 'canteen', name: '食堂连廊', lng: 120.70678, lat: 31.85012, facings: facingOrder },
+  { id: 'library', name: '图书馆门厅', lng: 120.70622, lat: 31.85002, facings: facingOrder },
 ]
+
+/** 朝向摄像头离地点中心大约 12 米，地图上才分得开。 */
+const CAMERA_OFFSET_M = 12
+
+function cameraPoint(lng: number, lat: number, facing: Facing) {
+  const north = facing === 'north' ? CAMERA_OFFSET_M : facing === 'south' ? -CAMERA_OFFSET_M : 0
+  const east = facing === 'east' ? CAMERA_OFFSET_M : facing === 'west' ? -CAMERA_OFFSET_M : 0
+  return {
+    lat: lat + north / 111320,
+    lng: lng + east / (111320 * Math.cos((lat * Math.PI) / 180)),
+  }
+}
+
+export const campusCameras: CameraDef[] = campusPlaces.flatMap((place) =>
+  place.facings.map((facing) => ({
+    id: `${place.id}-${facing}`,
+    placeId: place.id,
+    facing,
+    name: `${place.name} · ${facingLabel(facing)}`,
+    place: place.name,
+    ...cameraPoint(place.lng, place.lat, facing),
+  })),
+)
 
 export const campusView = { lng: 120.7065, lat: 31.84982, zoom: 18 }
 
@@ -47,12 +92,10 @@ export const campusFacts = [
   { label: '建设投入', value: '1亿多元' },
 ]
 
-/** 演示用：点一下，相当于这一路监控已经认出了事件。算法本身不在这里。 */
-export const incidentTriggers: { cameraId: string; kind: IncidentKind; guard?: GuardBehavior; label: string }[] = [
-  { cameraId: 'teach', kind: 'fire', label: '教学楼中庭纵火' },
-  { cameraId: 'gym', kind: 'fire', label: '体育馆门口纵火' },
-  { cameraId: 'field', kind: 'crush', label: '操场西看台踩踏' },
-  { cameraId: 'canteen', kind: 'crush', label: '食堂连廊踩踏' },
-  { cameraId: 'gate', kind: 'guard', guard: 'absent', label: '正门广场不在岗' },
-  { cameraId: 'gate', kind: 'guard', guard: 'phone', label: '正门广场玩手机' },
+/** 任一摄像头都能触发这些事件。图标代表类型，地点仍是摄像头名字。 */
+export const eventKinds: { kind: IncidentKind; guard?: GuardBehavior; label: string }[] = [
+  { kind: 'fire', label: '纵火' },
+  { kind: 'crush', label: '人员踩踏' },
+  { kind: 'guard', guard: 'absent', label: '不在岗' },
+  { kind: 'guard', guard: 'phone', label: '玩手机' },
 ]
