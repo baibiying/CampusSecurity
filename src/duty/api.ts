@@ -21,7 +21,7 @@ import {
 } from './live'
 
 /** 与后端 config.yaml 中 id 一一对应的实时视频点位 */
-export const LIVE_CAMERA_IDS = ['field-east', 'gym-east', 'gate-south', 'fire-sample'] as const
+export const LIVE_CAMERA_IDS = ['field-east', 'gym-east', 'teach-east', 'gate-south', 'fire-sample'] as const
 export type LiveCameraId = (typeof LIVE_CAMERA_IDS)[number]
 
 const GRADE_KEYS: AlertGrade[] = ['轻', '中', '重']
@@ -69,6 +69,7 @@ export interface CrowdStatus {
   updated_at: number
   frames: number
   type?: 'crowd' | 'fire' | 'guard'
+  level_text?: string
   box?: [number, number, number, number] | null
   center_brightness?: number
   spread_ratio?: number
@@ -155,17 +156,23 @@ export async function pushThresholds(cameraId: string, next: AlertThresholds): P
 /** 人员密集演示模式：normal = 默认正常视频（人少不预警）；crush = 该点位对应的密集视频 */
 export type CrowdScenario = 'normal' | 'crush'
 
-/** 人员密集实时视频点位（与后端 config.yaml 的 body/后端 id 一致；fire-sample 等非 crowd 点位不参与切换） */
-export const CROWD_CAMERA_IDS = ['field-east', 'gym-east'] as const
+/** 人员密集实时视频点位（与后端 config.yaml 的 id 一致；fire-sample / gate-south 等非 crowd 点位不参与切换） */
+export const CROWD_CAMERA_IDS = ['field-east', 'gym-east', 'teach-east'] as const
 
 /** 安保演示模式：normal = 在岗视频；absent = 不在岗；phone = 玩手机（打瞌睡也算这条） */
 export type GuardScenario = 'normal' | 'absent' | 'phone'
 
+/** 纵火演示模式：按模拟识别事件选中的朝向 东east / 南south / 西west / 北north 切换对应视频 */
+export type FireScenario = 'normal' | 'east' | 'south' | 'west' | 'north'
+
 /** 安保在岗实时视频点位（与后端 config.yaml 的 id 一致） */
 export const GUARD_CAMERA_IDS = ['gate-south'] as const
 
-/** 切换某一路实时点位后端的演示视频（人员密集 normal/crush，安保 normal/absent/phone） */
-export async function setScenario(cameraId: string, mode: CrowdScenario | GuardScenario): Promise<boolean> {
+/** 切换某一路实时点位后端的演示视频（人员密集 normal/crush，安保 normal/absent/phone，火情 normal/方位） */
+export async function setScenario(
+  cameraId: string,
+  mode: CrowdScenario | GuardScenario | FireScenario,
+): Promise<boolean> {
   try {
     const res = await fetch(apiUrl(`/api/crowd/cameras/${encodeURIComponent(cameraId)}/scenario`), {
       method: 'PUT',

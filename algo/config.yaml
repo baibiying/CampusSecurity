@@ -46,6 +46,23 @@ crowd_modes:
   crush:
     conf: 0.06
     imgsz: 1920
+    # 按地点随机抽取一个视频（每次切换演示模式随机一次，同一轮内保持不变）：
+    #   gym   = 体育馆门口 -> 文件名带 gym 的视频
+    #   teach = 教学楼中庭 -> crowd_1 / crowd_2
+    #   field = 操场西看台 -> 文件名带 playground 的视频
+    place_source_lists:
+      gym:
+        - data/videos/crowd/crowd_gym_indoor.mp4
+        - data/videos/crowd/crowd_gym_normal.mp4
+      teach:
+        - data/videos/crowd/crowd_1.mp4
+        - data/videos/crowd/crowd_2.mp4
+      field:
+        - data/videos/crowd/crowd_playground.mp4
+        - data/videos/crowd/crowd_playground_2.mp4
+      default:
+        - data/videos/crowd/crowd_playground.mp4
+        - data/videos/crowd/crowd_playground_2.mp4
     place_sources:
       field: data/videos/crowd/crowd_playground_2.mp4
       gym: data/videos/crowd/crowd_gym_indoor.mp4
@@ -63,6 +80,23 @@ guard_modes:
     source: data/videos/guard/guard_outposition.mp4
   phone:
     source: data/videos/guard/guard_playphone.mp4
+
+# 纵火演示资源（前端点「模拟识别事件 · 纵火」后按所选方位的东/南/西/北切换）：
+#   east(东)  -> fire_building.mp4
+#   south(南) -> fire_burst.mp4
+#   west(西)  -> fire_smallpoint_1.mp4
+#   north(北) -> fire_smallpoint_2.mp4
+fire_modes:
+  normal:
+    source: data/videos/fire/fire_smallpoint_1.mp4
+  east:
+    source: data/videos/fire/fire_building.mp4
+  south:
+    source: data/videos/fire/fire_burst.mp4
+  west:
+    source: data/videos/fire/fire_smallpoint_1.mp4
+  north:
+    source: data/videos/fire/fire_smallpoint_2.mp4
 
 # 置信度分级默认阈值（0~1）：>=light 轻度，>=medium 中度，>=heavy 重度
 confidence_thresholds:
@@ -135,6 +169,22 @@ cameras:
 
   - id: gym-east
     name: "体育馆门口 · 东"
+    type: crowd
+    source: data/videos/crowd/crowd_gym_normal.mp4
+    imgsz: 1920
+    conf: 0.55
+    pose_conf: 0.12
+    roi: [[0, 0], [2032, 0], [2032, 1080], [0, 1080]]
+    area_m2: 80.0
+    dwell_frames: 2
+    cooldown_sec: 5.0
+    crowding:
+      close_distance_m: 0.6
+      shoulder_width_m: 0.45
+      scale_mode: width
+
+  - id: teach-east
+    name: "教学楼中庭 · 东"
     type: crowd
     source: data/videos/crowd/crowd_gym_normal.mp4
     imgsz: 1920

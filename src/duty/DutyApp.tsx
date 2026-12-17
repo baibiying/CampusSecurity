@@ -41,10 +41,11 @@ import {
   thresholdsFromStatus,
   type CrowdScenario,
   type CrowdStatus,
+  type FireScenario,
   type GuardScenario,
   type LiveCameraId,
 } from './api'
-import { guardPhoneFootage, monitorFootage, placeFeeds } from './footage'
+import { monitorFootage, placeFeeds } from './footage'
 import { monthTypeLabel, roleLabel, type ViewRole } from './month'
 import { MonthPage } from './MonthPage'
 import { Login } from './Login'
@@ -76,23 +77,15 @@ export function DutyApp() {
   const [feedId, setFeedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
   const [filmOpen, setFilmOpen] = useState(true)
-  /** 实时视频点位（field-east / gym-east / gate-south / fire-sample）的算法后端最新状态 */
+  /** 实时视频点位（field-east / gym-east / teach-east / gate-south / fire-sample）的算法后端最新状态 */
   const [liveStatus, setLiveStatus] = useState<Partial<Record<LiveCameraId, CrowdStatus>>>({})
   const thresholdsSynced = useRef(false)
   const pushTimer = useRef<number | null>(null)
-  /** 已同步给后端的人员密集/安保演示模式（normal / crush / absent / phone），未变化不重复 PUT */
-  const scenarioRef = useRef<Partial<Record<LiveCameraId, CrowdScenario | GuardScenario>>>({})
+  /** 已同步给后端的演示模式（人员密集 normal/crush，安保 normal/absent/phone，火情 normal/east/south/west/north），未变化不重复 PUT */
+  const scenarioRef = useRef<Partial<Record<LiveCameraId, CrowdScenario | GuardScenario | FireScenario>>>({})
   const [resolvedList, setResolvedList] = useState<ResolvedIncident[]>([])
   const armedRef = useRef(armed)
   armedRef.current = armed
-
-  useEffect(() => {
-    for (const clip of [...Object.values(monitorFootage), guardPhoneFootage]) {
-      if (!clip.gif) continue
-      const img = new Image()
-      img.src = clip.gif
-    }
-  }, [])
 
   useEffect(() => {
     const timer = window.setInterval(() => setSeq((current) => current + 1), 800)
@@ -103,9 +96,12 @@ export function DutyApp() {
   useEffect(() => {
     let cancelled = false
     const controller = new AbortController()
+    // 教学楼中庭点位仅在有人员密集模拟事件时启用，平时不占推理资源
+    const teachActive = armed.some((watch) => watch.kind === 'crush' && watch.cameraId.startsWith('teach-'))
+    const pollIds = LIVE_CAMERA_IDS.filter((id) => id !== 'teach-east' || teachActive)
     const poll = async () => {
       const pairs = await Promise.all(
-        LIVE_CAMERA_IDS.map(async (id) => [id, await fetchCrowdStatus(id, controller.signal)] as const),
+        pollIds.map(async (id) => [id, await fetchCrowdStatus(id, controller.signal)] as const),
       )
       if (cancelled) return
       const updates = pairs.filter((pair): pair is readonly [LiveCameraId, CrowdStatus] => pair[1] !== null)
@@ -123,12 +119,17 @@ export function DutyApp() {
       window.clearInterval(timer)
       controller.abort()
     }
-  }, [])
+  }, [armed])
 
-  // 模拟识别事件选了实时点位的人员踩踏：让后端把该点位切到密集视频（crush）；没选时保持 crowd_gym_normal（正常不预警）
+  // 模拟识别事件选了人员踩踏：让对应地点的实时点位随机切到该地点的密集视频（crush）；
+  // 操场西看台(field-east) -> playground 视频，体育馆(gym-east) -> gym 视频，教学楼中庭(teach-east) -> crowd_1 / crowd_2
+  // 其它地点没有独立演示视频时，退回操场西看台这一路播放 playground 视频
   useEffect(() => {
+    const crushWatch = [...armed].reverse().find((watch) => watch.kind === 'crush')
     for (const id of CROWD_CAMERA_IDS) {
-      const mode: CrowdScenario = armed.some((watch) => watch.cameraId === id && watch.kind === 'crush')
+      const place = id.split('-')[0]
+      const mode: CrowdScenario = crushWatch && (place === crushWatch.cameraId.split('-')[0]
+        || (place === 'field' && !['gym', 'teach', 'field'].includes(crushWatch.cameraId.split('-')[0])))
         ? 'crush'
         : 'normal'
       if (scenarioRef.current[id] === mode) continue
@@ -137,10 +138,21 @@ export function DutyApp() {
     }
   }, [armed])
 
-  // 模拟识别事件选了安保异常的实时点位：切换后端的安保演示视频（absent 不在岗 / phone 玩手机）；未选时保持 normal 在岗
+  // 模拟识别事件选了纵火：按所选方位（东/南/西/北）让火情演示点位切到对应视频并带模型标注
+  useEffect(() => {
+    const fireWatch = [...armed].reverse().find((item) => item.kind === 'fire')
+    const camera = fireWatch ? campusCameras.find((item) => item.id === fireWatch.cameraId) : undefined
+    const mode: FireScenario = camera ? camera.facing : 'normal'
+    if (scenarioRef.current['fire-sample'] === mode) return
+    scenarioRef.current['fire-sample'] = mode
+    void setScenario('fire-sample', mode)
+  }, [armed])
+
+  // 模拟识别事件选了安保异常：切换后端的安保演示视频（absent 不在岗 / phone 玩手机）；未选时保持 normal 在岗
   useEffect(() => {
     for (const id of GUARD_CAMERA_IDS) {
-      const watch = armed.find((item) => item.cameraId === id && item.kind === 'guard')
+      const watch = [...armed].reverse().find((item) => item.kind === 'guard' && item.cameraId === id)
+        ?? [...armed].reverse().find((item) => item.kind === 'guard')
       const mode: GuardScenario = watch?.guard === 'phone' ? 'phone' : watch?.guard === 'absent' ? 'absent' : 'normal'
       if (scenarioRef.current[id] === mode) continue
       scenarioRef.current[id] = mode
@@ -176,28 +188,79 @@ export function DutyApp() {
   const { frames, incidents } = useMemo(() => {
     const allCameras = [...campusCameras, demoFireCamera]
     const simulated = ingestFrames(armed, seq, allCameras, Date.now(), thresholds)
-    const liveFrames = new Map<LiveCameraId, CameraFrame>()
-    const liveIncidents: LiveIncident[] = []
+    const backendKindFor = (cameraId: string): IncidentKind | null => {
+      if (cameraId === 'fire-sample') return 'fire'
+      if ((GUARD_CAMERA_IDS as readonly string[]).includes(cameraId)) return 'guard'
+      if ((CROWD_CAMERA_IDS as readonly string[]).includes(cameraId)) return 'crush'
+      return null
+    }
+    const fireWatch = [...armed].reverse().find((item) => item.kind === 'fire')
+    const guardWatch = [...armed].reverse().find((item) => item.kind === 'guard')
+    const crushWatch = [...armed].reverse().find((item) => item.kind === 'crush')
+    // 某个后端点位的实时预警是否对应当前前端选中的模拟事件
+    const liveKindOf = (cameraId: string): IncidentKind | null => {
+      const backendKind = backendKindFor(cameraId)
+      if (!backendKind) return null
+      const status = liveStatus[cameraId as LiveCameraId]
+      const hit = statusHit(status)
+      if (!status || !hit || hit.kind !== backendKind) return null
+      if (backendKind === 'fire') return fireWatch ? 'fire' : null
+      if (backendKind === 'guard') return guardWatch?.cameraId === cameraId ? 'guard' : null
+      return crushWatch?.cameraId === cameraId ? 'crush' : null
+    }
+    // 被后端实时预警接管的模拟事件（对应摄像头 id + kind），避免同一事件出现两条
+    const delegated = new Set<string>()
+    if (liveKindOf('fire-sample') && fireWatch) delegated.add(`${fireWatch.cameraId}-fire`)
+    if (liveKindOf('gate-south') && guardWatch) delegated.add(`${guardWatch.cameraId}-guard`)
+    for (const id of CROWD_CAMERA_IDS) {
+      if (liveKindOf(id) && crushWatch) delegated.add(`${crushWatch.cameraId}-crush`)
+    }
+    const outFrames: CameraFrame[] = []
+    const outIncidents: LiveIncident[] = []
     for (const camera of allCameras) {
       const cameraId = camera.id
-      if (!isLiveCamera(cameraId)) continue
-      const status = liveStatus[cameraId]
-      const hit = statusHit(status)
-      liveFrames.set(cameraId, {
+      const simFrame = simulated.frames.find((frame) => frame.cameraId === cameraId)
+      const simIncident = simulated.incidents.find((item) => item.cameraId === cameraId)
+      const live = isLiveCamera(cameraId)
+      const status = live ? liveStatus[cameraId] : undefined
+      const liveKind = liveKindOf(cameraId)
+      // 后端负责的同点位同类事件用实时识别结果；其它类型仍用前端模拟事件
+      if (simIncident && !delegated.has(`${simIncident.cameraId}-${simIncident.kind}`)) outIncidents.push(simIncident)
+      if (live && liveKind && status) {
+        const hit = statusHit(status)
+        if (hit) {
+          const incident = statusIncident(camera, status, hit)
+          if (cameraId === 'fire-sample' && fireWatch) {
+            const targetCam = campusCameras.find((item) => item.id === fireWatch.cameraId)
+            if (targetCam) {
+              incident.name = targetCam.name
+              incident.lng = targetCam.lng
+              incident.lat = targetCam.lat
+            }
+          }
+          outIncidents.push(incident)
+        }
+      }
+      if (!live) {
+        if (simFrame) outFrames.push(simFrame)
+        continue
+      }
+      const liveActive = Boolean(liveKind)
+      outFrames.push({
         cameraId,
         seq,
         at: status && status.updated_at > 0 ? Math.round(status.updated_at * 1000) : Date.now(),
-        recognition: hit,
+        recognition: liveActive ? statusHit(status) : (!status && simFrame?.recognition) ? simFrame.recognition : null,
       })
-      if (status && hit) liveIncidents.push(statusIncident(camera, status, hit))
     }
-    return {
-      frames: [...simulated.frames.filter((frame) => !isLiveCamera(frame.cameraId)), ...liveFrames.values()],
-      incidents: [
-        ...simulated.incidents.filter((item) => !isLiveCamera(item.cameraId)),
-        ...liveIncidents,
-      ],
+    // 被后端接管、但不在实时点位清单里的模拟点位（如 teach-south 火情）仍需要一帧，避免底部缩略图丢失
+    for (const key of delegated) {
+      const cameraId = key.slice(0, key.lastIndexOf('-'))
+      if (outFrames.some((frame) => frame.cameraId === cameraId)) continue
+      const simFrame = simulated.frames.find((frame) => frame.cameraId === cameraId)
+      if (simFrame) outFrames.push(simFrame)
     }
+    return { frames: outFrames, incidents: outIncidents }
   }, [armed, seq, thresholds, liveStatus])
   const incidentsRef = useRef(incidents)
   incidentsRef.current = incidents
@@ -215,18 +278,14 @@ export function DutyApp() {
 
   const openFeed = (cameraId: string) => {
     setSelectedCam(cameraId)
-    if (isLiveCamera(cameraId)) {
-      if (cameraId === 'fire-sample') {
-        const incident = incidents.find((item) => item.cameraId === cameraId)
-        if (incident) setMonitor(incident)
-        else setFeedId(cameraId)
-      } else openLive(cameraId)
-      return
-    }
     const incident = incidents.find((item) => item.cameraId === cameraId)
     if (incident) {
       setFeedId(null)
       setMonitor(incident)
+      return
+    }
+    if (isLiveCamera(cameraId)) {
+      openLive(cameraId)
       return
     }
     setMonitor(null)
@@ -235,14 +294,8 @@ export function DutyApp() {
 
   const openIncident = (incident: LiveIncident) => {
     setSelectedCam(incident.cameraId)
-    if (incident.cameraId === 'fire-sample') {
-      setMonitor(incident)
-      return
-    }
-    if (isLiveCamera(incident.cameraId)) {
-      openLive(incident.cameraId)
-      return
-    }
+    // 所有事件画面都由 Monitor 统一取对应后端点位的带标注 MJPEG（人员密集/安保/火情）
+    setFeedId(null)
     setMonitor(incident)
   }
 
@@ -820,6 +873,23 @@ function LiveFeed({
 }) {
   const camera = [...campusCameras, demoFireCamera].find((item) => item.id === cameraId)
   const grade = status?.has_alert ? status.grade : null
+  let summary = '实时识别画面加载中…'
+  if (status) {
+    if (status.type === 'fire') {
+      summary = `实时识别画面：火源置信度 ${Math.round((status.confidence ?? 0) * 100)}%，${
+        grade ? `${grade}级火情预警` : '当前正常'
+      }${status.targets?.length ? ` · 通知${status.targets.join('、')}` : ''}`
+    } else if (status.type === 'guard') {
+      const behavior = status.behavior && status.behavior !== 'normal' ? (status.guard_label ?? status.behavior) : '在岗'
+      summary = `实时识别画面：${behavior}，置信度 ${Math.round((status.confidence ?? 0) * 100)}%，${
+        grade ? `${grade}级预警` : '当前正常'
+      }${status.targets?.length ? ` · 通知${status.targets.join('、')}` : ''}`
+    } else {
+      summary = `实时识别画面：${status.count ?? 0} 人，置信度 ${Math.round((status.confidence ?? 0) * 100)}%，${
+        grade ? `${grade}级预警` : '当前正常'
+      }${status.targets?.length ? ` · 通知${status.targets.join('、')}` : ''}`
+    }
+  }
   return (
     <div className="monitor">
       <header>
@@ -829,101 +899,37 @@ function LiveFeed({
         </button>
       </header>
       <img src={liveStreamUrl(cameraId)} alt={`${camera?.name ?? cameraId}实时识别画面`} />
-      <p>
-        {status
-          ? `实时识别画面：${status.count ?? 0} 人，置信度 ${Math.round((status.confidence ?? 0) * 100)}%，${
-              grade ? `${grade}级预警` : '当前正常'
-            }${status.targets?.length ? ` · 通知${status.targets.join('、')}` : ''}`
-          : '实时识别画面加载中…'}
-      </p>
+      <p>{summary}</p>
     </div>
   )
 }
 
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
+  // 所有演示视频都由后端逐帧叠加模型标注（检测框 / 骨架 / 关键点 / 火源框）后以 MJPEG 输出
+  let streamId: LiveCameraId = 'field-east'
+  let title = ''
   if (incident.kind === 'guard') {
-    const behavior = guardLabel(incident.guard)
-    const clip = incident.guard === 'phone' ? guardPhoneFootage : monitorFootage.guard
-    return (
-      <div className="monitor">
-        <header>
-          <strong>
-            {incident.name} · {behavior}
-          </strong>
-          <button type="button" onClick={onClose}>
-            关
-          </button>
-        </header>
-        <img src={clip.gif} alt={clip.title} />
-        <p>对照用的画面，不是永联校区此刻的信号。{clip.detail}</p>
-      </div>
-    )
+    title = `${incident.name} · ${guardLabel(incident.guard)}`
+    streamId = 'gate-south'
+  } else if (incident.kind === 'fire') {
+    title = `${incident.name} · ${monitorFootage.fire.title}`
+    streamId = 'fire-sample'
+  } else {
+    const place = incident.cameraId.split('-')[0]
+    streamId = place === 'gym' ? 'gym-east' : place === 'teach' ? 'teach-east' : 'field-east'
+    title = `${incident.name} · ${monitorFootage.crush.title}`
   }
   const clip = monitorFootage[incident.kind]
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const [fireBox, setFireBox] = useState<[number, number, number, number] | null>(null)
-  const [fireConfidence, setFireConfidence] = useState(0)
-  const [videoSize, setVideoSize] = useState<[number, number]>([960, 510])
-
-  useEffect(() => {
-    if (incident.kind !== 'fire') return
-    let cancelled = false
-    let timer = 0
-    const controller = new AbortController()
-    const poll = async () => {
-      const status = await fetchCrowdStatus('fire-sample', controller.signal)
-      if (!cancelled && status) {
-        setFireBox(status.box ?? null)
-        setFireConfidence(Number(status.confidence ?? 0))
-        if (status.frame_width && status.frame_height) setVideoSize([status.frame_width, status.frame_height])
-      }
-      if (!cancelled) timer = window.setTimeout(poll, 500)
-    }
-    void poll()
-    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer) }
-  }, [incident.kind])
-
-  useEffect(() => {
-    const video = videoRef.current
-    if (!video || !clip.sampleVideo) return
-    const begin = () => {
-      if (clip.startAt) video.currentTime = clip.startAt
-      video.play().catch(() => undefined)
-    }
-    video.src = clip.sampleVideo
-    video.addEventListener('loadedmetadata', begin, { once: true })
-    return () => video.removeEventListener('loadedmetadata', begin)
-  }, [clip])
-
   return (
     <div className="monitor">
       <header>
-        <strong>
-          {incident.name} · {clip.title}
-        </strong>
+        <strong>{title}</strong>
         <button type="button" onClick={onClose}>
           关
         </button>
       </header>
-      {clip.gif ? (
-        <img src={clip.gif} alt={clip.title} decoding="sync" fetchPriority="high" />
-      ) : clip.mp4 || clip.sampleVideo ? (
-        <div className="fire-demo-video">
-          <video ref={videoRef} controls autoPlay muted loop playsInline src={clip.sampleVideo} onLoadedMetadata={(event) => setVideoSize([event.currentTarget.videoWidth, event.currentTarget.videoHeight])} />
-          {fireBox ? <div className="fire-demo-box" style={{ left: `${fireBox[0] / videoSize[0] * 100}%`, top: `${fireBox[1] / videoSize[1] * 100}%`, width: `${(fireBox[2]-fireBox[0]) / videoSize[0] * 100}%`, height: `${(fireBox[3]-fireBox[1]) / videoSize[1] * 100}%` }}><b>疑似火源 · {Math.round(fireConfidence * 100)}%</b></div> : null}
-        </div>
-      ) : (
-        <p className="monitor-miss">
-          这段画面不能嵌进来播。
-          <a href={clip.href} target="_blank" rel="noreferrer">
-            在央视打开
-          </a>
-        </p>
-      )}
-      <p>
-        {clip.source === 'local-demo' || !clip.href ? clip.detail : <>公开画面，用来对照这一类事件，不是永联校区此刻的信号。{clip.detail}{' '}
-          <a href={clip.href} target="_blank" rel="noreferrer">出处</a></>}
-      </p>
+      <img src={liveStreamUrl(streamId)} alt={clip.title} />
+      <p>{clip.detail}</p>
     </div>
   )
 }

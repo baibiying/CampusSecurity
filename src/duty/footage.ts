@@ -10,32 +10,21 @@ export const placeFeeds: Record<string, { src: string; title: string }> = {
   library: { src: '/footage/feed-hall.jpg', title: '教学楼走廊' },
 }
 
-/** 对照用的画面，不是永联校区自己的信号。 */
-export const monitorFootage: Record<
-  IncidentKind,
-  { title: string; detail: string; href?: string; gif?: string; mp4?: string; startAt?: number; source?: 'public' | 'local-demo'; sampleVideo?: string }
-> = {
+/**
+ * 模拟事件的画面说明。实际画面统一由算法后端提供：
+ * 后端逐帧读取对应演示视频并叠加检测框/骨架/关键点等模型标注，前端用 MJPEG 播放。
+ */
+export const monitorFootage: Record<IncidentKind, { title: string; detail: string }> = {
   fire: {
     title: '火情可见光样例',
-    detail: '本地点位演示视频：依据中心亮度和扩散范围估计火源置信度；不是校园实时监控。',
-    sampleVideo: '/footage/fire-smallpoint-1.mp4',
-    source: 'local-demo',
+    detail: '依据火源中心亮度、温度（红色通道）与围绕中心的扩散/flicker 变化估计火源置信度，区分红色帽子与移动亮物体。',
   },
   crush: {
-    title: '人群拥挤画面',
-    detail: '室内人群密集、挤成一团的监控画面。',
-    sampleVideo: '/footage/crowd_indoor.mp4',
+    title: '人群密集画面',
+    detail: '人群检测与姿态骨架、人与人距离/过近连线标注。',
   },
   guard: {
-    title: '值班室里的保安',
-    detail: '保安趴在值班室的桌上，报纸盖着头。',
-    gif: '/footage/gate-guard.png?v=2',
+    title: '保安在岗监测',
+    detail: '在岗/不在岗/玩手机演示：岗位区域 ROI、人员检测框、姿态骨架与行为标注。',
   },
-}
-
-/** 玩手机单独用柜台前的画面。传来的是一帧，不是会动的片段。 */
-export const guardPhoneFootage = {
-  title: '柜台前的保安',
-  detail: '保安站在柜台前，手里拿着手机。',
-  gif: '/footage/guard-phone.png?v=1',
 }
