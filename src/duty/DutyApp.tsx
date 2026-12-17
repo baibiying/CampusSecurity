@@ -38,6 +38,7 @@ export function DutyApp() {
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
   const [feedId, setFeedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
+  const [filmOpen, setFilmOpen] = useState(true)
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -88,7 +89,7 @@ export function DutyApp() {
   }
 
   return (
-    <div className="duty">
+    <div className={`duty ${filmOpen ? '' : 'film-shut'}`}>
       <header className="duty-top">
         <div className="duty-title">
           <strong>校园安防实况</strong>
@@ -209,30 +210,44 @@ export function DutyApp() {
         </section>
       </div>
 
-      <footer className="film">
-        {campusCameras.map((camera) => {
-          const hit = frameOf(camera.id)?.recognition
-          return (
-            <button
-              key={camera.id}
-              type="button"
-              className={`thumb ${selectedCam === camera.id ? 'on' : ''} ${hit ? 'alert' : ''}`}
-              aria-label={`打开${camera.name}监控画面`}
-              onClick={() => openFeed(camera.id)}
-            >
-              <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
-                <img src={placeFeeds[camera.placeId].src} alt="" />
-                <i className="scan" />
-                <b>#{seq}</b>
-              </div>
-              <em>
-                {camera.name}
-                {hit ? <EventGlyph kind={hit.kind} guard={hit.guard} /> : ' · 在传'}
-              </em>
-            </button>
-          )
-        })}
-      </footer>
+      <div className={`film-dock ${filmOpen ? '' : 'shut'}`}>
+        <button
+          type="button"
+          className="film-fold"
+          aria-expanded={filmOpen}
+          aria-label={filmOpen ? '收起监控画面' : '展开监控画面'}
+          onClick={() => setFilmOpen((open) => !open)}
+        >
+          {filmOpen ? '收起' : '展开画面'}
+          <i className={filmOpen ? 'down' : 'up'} />
+        </button>
+        {filmOpen ? (
+          <footer className="film">
+            {campusCameras.map((camera) => {
+              const hit = frameOf(camera.id)?.recognition
+              return (
+                <button
+                  key={camera.id}
+                  type="button"
+                  className={`thumb ${selectedCam === camera.id ? 'on' : ''} ${hit ? 'alert' : ''}`}
+                  aria-label={`打开${camera.name}监控画面`}
+                  onClick={() => openFeed(camera.id)}
+                >
+                  <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
+                    <img src={placeFeeds[camera.placeId].src} alt="" />
+                    <i className="scan" />
+                    <b>#{seq}</b>
+                  </div>
+                  <em>
+                    {camera.name}
+                    {hit ? <EventGlyph kind={hit.kind} guard={hit.guard} /> : ' · 在传'}
+                  </em>
+                </button>
+              )
+            })}
+          </footer>
+        ) : null}
+      </div>
 
       {panel === 'threshold' ? (
         <ThresholdDialog thresholds={thresholds} onChange={setThresholds} onClose={() => setPanel(null)} />

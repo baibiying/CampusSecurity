@@ -8,12 +8,27 @@ interface View {
   zoom: number
 }
 
+const MIN_ZOOM = 15
+const MAX_ZOOM = 20
+/** 打开时的大小：整座校园在中间，四周的路也在画面里。 */
+const OPEN_ZOOM = 18
+/** 高德卫星瓦片到 18 级为止，再放大就把这一级拉大。 */
+const MAX_TILE_ZOOM = 18
+
 function worldPoint(lng: number, lat: number, zoom: number) {
   const scale = 256 * 2 ** zoom
   const x = ((lng + 180) / 360) * scale
   const s = Math.sin((lat * Math.PI) / 180)
   const y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * scale
   return { x, y }
+}
+
+function worldToLngLat(x: number, y: number, zoom: number) {
+  const scale = 256 * 2 ** zoom
+  const lng = (x / scale) * 360 - 180
+  const n = Math.PI - (2 * Math.PI * y) / scale
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)))
+  return { lng, lat }
 }
 
 function metersToPx(meters: number, lat: number, zoom: number) {
@@ -48,6 +63,7 @@ export function RealMap({
   const [origin, setOrigin] = useState(view)
   const [hoverId, setHoverId] = useState<string | null>(null)
   const drag = useRef<{ x: number; y: number; lng: number; lat: number } | null>(null)
+  const fitted = useRef(false)
 
   const showIncident = (id: string) => {
     if (hideTimer.current) window.clearTimeout(hideTimer.current)
@@ -58,8 +74,31 @@ export function RealMap({
   }
 
   useEffect(() => {
-    setOrigin(view)
-  }, [view.lng, view.lat, view.zoom])
+    const el = box.current
+    if (!el || fitted.current || cameras.length === 0) return
+    if (el.clientWidth < 200 || el.clientHeight < 200) return
+    if (Math.abs(el.clientWidth - size.w) > 1 || Math.abs(el.clientHeight - size.h) > 1) return
+    const lngs = cameras.map((camera) => camera.lng)
+    const lats = cameras.map((camera) => camera.lat)
+    const minLng = Math.min(...lngs)
+    const maxLng = Math.max(...lngs)
+    const minLat = Math.min(...lats)
+    const maxLat = Math.max(...lats)
+    let zoom = OPEN_ZOOM
+    const northWest = worldPoint(minLng, maxLat, zoom)
+    const southEast = worldPoint(maxLng, minLat, zoom)
+    const pad = 48
+    if (southEast.x - northWest.x > size.w - pad || southEast.y - northWest.y > size.h - pad) {
+      for (let level = OPEN_ZOOM - 1; level >= MIN_ZOOM; level -= 1) {
+        const nw = worldPoint(minLng, maxLat, level)
+        const se = worldPoint(maxLng, minLat, level)
+        zoom = level
+        if (se.x - nw.x <= size.w - pad && se.y - nw.y <= size.h - pad) break
+      }
+    }
+    fitted.current = true
+    setOrigin({ lng: (minLng + maxLng) / 2, lat: (minLat + maxLat) / 2, zoom })
+  }, [cameras, size.h, size.w])
 
   useEffect(() => {
     const el = box.current
@@ -72,17 +111,19 @@ export function RealMap({
   }, [])
 
   const zoom = origin.zoom
+  const tileZoom = Math.min(zoom, MAX_TILE_ZOOM)
+  const tileSize = 256 * 2 ** (zoom - tileZoom)
   const center = worldPoint(origin.lng, origin.lat, zoom)
   const left = center.x - size.w / 2
   const top = center.y - size.h / 2
-  const x0 = Math.floor(left / 256)
-  const y0 = Math.floor(top / 256)
-  const x1 = Math.floor((left + size.w) / 256)
-  const y1 = Math.floor((top + size.h) / 256)
+  const x0 = Math.floor(left / tileSize)
+  const y0 = Math.floor(top / tileSize)
+  const x1 = Math.floor((left + size.w) / tileSize)
+  const y1 = Math.floor((top + size.h) / tileSize)
   const tiles: { x: number; y: number; left: number; top: number }[] = []
   for (let x = x0; x <= x1; x += 1) {
     for (let y = y0; y <= y1; y += 1) {
-      tiles.push({ x, y, left: x * 256 - left, top: y * 256 - top })
+      tiles.push({ x, y, left: x * tileSize - left, top: y * tileSize - top })
     }
   }
 
@@ -117,12 +158,38 @@ export function RealMap({
     const dx = event.clientX - drag.current.x
     const dy = event.clientY - drag.current.y
     const start = worldPoint(drag.current.lng, drag.current.lat, zoom)
-    const scale = 256 * 2 ** zoom
-    const lng = ((start.x - dx) / scale) * 360 - 180
-    const n = Math.PI - (2 * Math.PI * (start.y - dy)) / scale
-    const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)))
-    setOrigin((prev) => ({ ...prev, lng, lat }))
+    setOrigin((prev) => ({ ...prev, ...worldToLngLat(start.x - dx, start.y - dy, zoom) }))
   }
+
+  const zoomBy = (delta: number, anchorX: number, anchorY: number) => {
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom + delta))
+    if (next === zoom) return
+    const world = {
+      x: center.x - size.w / 2 + anchorX,
+      y: center.y - size.h / 2 + anchorY,
+    }
+    const anchor = worldToLngLat(world.x, world.y, zoom)
+    const moved = worldPoint(anchor.lng, anchor.lat, next)
+    const nextCenter = worldToLngLat(moved.x - anchorX + size.w / 2, moved.y - anchorY + size.h / 2, next)
+    setOrigin({ ...nextCenter, zoom: next })
+  }
+
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let pending = 0
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      pending += event.deltaY
+      if (Math.abs(pending) < 40) return
+      const delta = pending > 0 ? -1 : 1
+      pending = 0
+      const rect = el.getBoundingClientRect()
+      zoomBy(delta, event.clientX - rect.left, event.clientY - rect.top)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  })
 
   return (
     <>
@@ -137,21 +204,22 @@ export function RealMap({
     >
       {tiles.map((tile) => {
         const host = (Math.abs(tile.x) % 4) + 1
+        const frame = { left: tile.left, top: tile.top, width: tileSize, height: tileSize }
         return (
           <span key={`${tile.x}-${tile.y}`}>
             <img
               className="tile"
               alt=""
               draggable={false}
-              style={{ left: tile.left, top: tile.top }}
-              src={`https://webst0${host}.is.autonavi.com/appmaptile?style=6&x=${tile.x}&y=${tile.y}&z=${zoom}`}
+              style={frame}
+              src={`https://webst0${host}.is.autonavi.com/appmaptile?style=6&x=${tile.x}&y=${tile.y}&z=${tileZoom}`}
             />
             <img
               className="tile label"
               alt=""
               draggable={false}
-              style={{ left: tile.left, top: tile.top }}
-              src={`https://webst0${host}.is.autonavi.com/appmaptile?style=8&x=${tile.x}&y=${tile.y}&z=${zoom}`}
+              style={frame}
+              src={`https://webst0${host}.is.autonavi.com/appmaptile?style=8&x=${tile.x}&y=${tile.y}&z=${tileZoom}`}
             />
           </span>
         )
@@ -236,10 +304,10 @@ export function RealMap({
         )
       })}
       <div className="map-zoom" onPointerDown={(event) => event.stopPropagation()}>
-        <button type="button" onClick={() => setOrigin((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 1, 18) }))}>
+        <button type="button" aria-label="放大" disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(1, size.w / 2, size.h / 2)}>
           +
         </button>
-        <button type="button" onClick={() => setOrigin((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 1, 15) }))}>
+        <button type="button" aria-label="缩小" disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(-1, size.w / 2, size.h / 2)}>
           −
         </button>
       </div>

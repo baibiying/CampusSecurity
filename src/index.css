@@ -11,6 +11,7 @@ button { cursor: pointer; }
 
 .duty {
   height: 100%;
+  min-width: 0;
   display: grid;
   grid-template-rows: auto 1fr 118px;
   background: #f4f7f4;
@@ -44,9 +45,10 @@ button { cursor: pointer; }
 .duty-actions .solid, .dialog .solid { background: #1f6b45; color: #fff; border: 0; }
 
 .duty-body {
+  min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .kind-picks, .place-picks, .facing-picks { display: flex; gap: 6px; }
@@ -137,19 +139,26 @@ button { cursor: pointer; }
   position: absolute;
   right: 10px;
   top: 10px;
-  z-index: 3;
+  z-index: 12;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .94);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .18);
 }
 .map-zoom button {
-  width: 32px;
-  height: 32px;
-  border: 0;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #d7e2da;
   border-radius: 8px;
   background: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  box-shadow: none;
+  font-size: 18px;
 }
+.map-zoom button:disabled { opacity: 0.35; }
 .landmark {
   position: absolute;
   z-index: 2;
@@ -661,14 +670,56 @@ button { cursor: pointer; }
   padding: 6px;
 }
 
+.duty.film-shut { grid-template-rows: auto 1fr 32px; }
+.film-dock { position: relative; min-width: 0; min-height: 0; background: #fff; }
+.film-dock.shut { display: flex; }
 .film {
   display: flex;
   gap: 8px;
   overflow: auto;
+  height: 100%;
   padding: 8px 10px;
   background: #fff;
   border-top: 1px solid #e3ebe4;
 }
+.film-fold {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid #d7e2da;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: #fff;
+  color: #3d4f45;
+  font-size: 12px;
+  box-shadow: 0 -2px 8px rgba(20, 30, 24, .08);
+}
+.film-dock.shut .film-fold {
+  position: static;
+  transform: none;
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  border: 0;
+  border-bottom: 1px solid #e3ebe4;
+  border-radius: 0;
+  box-shadow: none;
+}
+.film-fold i {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+}
+.film-fold i.down { transform: rotate(45deg) translateY(-1px); }
+.film-fold i.up { transform: rotate(225deg) translateY(-1px); }
 .thumb {
   flex: 0 0 148px;
   border: 1px solid #d7e2da;
@@ -746,4 +797,5 @@ button { cursor: pointer; }
   .duty-stats { flex-wrap: nowrap; }
   .campus-grid { grid-template-columns: repeat(2, 1fr); }
   .stage { height: 520px; }
+  .duty.film-shut { grid-template-rows: auto 520px 32px; }
 }
