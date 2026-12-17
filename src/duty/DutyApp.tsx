@@ -13,13 +13,14 @@ import {
 } from './model'
 import {
   defaultThresholds,
+  incidentHandling,
   ingestFrames,
   notifyOptions,
   type AlertThresholds,
   type ArmedWatch,
   type LiveIncident,
 } from './live'
-import { monitorFootage, placeFeeds } from './footage'
+import { guardPhoneFootage, monitorFootage, placeFeeds } from './footage'
 import { EventGlyph, RealMap } from './RealMap'
 
 export function DutyApp() {
@@ -39,9 +40,12 @@ export function DutyApp() {
   const [feedId, setFeedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
   const [filmOpen, setFilmOpen] = useState(true)
+  const [resolved, setResolved] = useState(0)
+  const armedRef = useRef(armed)
+  armedRef.current = armed
 
   useEffect(() => {
-    for (const clip of Object.values(monitorFootage)) {
+    for (const clip of [...Object.values(monitorFootage), guardPhoneFootage]) {
       if (!clip.gif) continue
       const img = new Image()
       img.src = clip.gif
@@ -78,9 +82,11 @@ export function DutyApp() {
 
   const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
     setSelectedCam(cameraId)
+    const on = armedRef.current.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
+    if (on) setResolved((count) => count + 1)
     setArmed((prev) => {
-      const on = prev.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
-      if (on) return prev.filter((item) => item.cameraId !== cameraId)
+      const active = prev.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
+      if (active) return prev.filter((item) => item.cameraId !== cameraId)
       return [
         ...prev.filter((item) => item.cameraId !== cameraId),
         { cameraId, kind, guard, sinceSeq: seq, startedAt: Date.now() },
@@ -122,9 +128,13 @@ export function DutyApp() {
           })}
         </div>
         <div className="duty-stats">
-          <b>{campusCameras.length}</b> 路在传
-          <b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件
-          <span>已接收 {seq * campusCameras.length} 帧</span>
+          <span className="stat cams"><b>{campusCameras.length}</b> 路在传</span>
+          <span className={`stat${incidents.length ? ' hot' : ''}`}><b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件</span>
+          <span className="stat wait"><b className="wait">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '待通知').length}</b> 待通知</span>
+          <span className="stat told"><b className="told">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '已通知').length}</b> 已通知</span>
+          <span className="stat work"><b className="work">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '处理中').length}</b> 处理中</span>
+          <span className="stat done"><b className="done">{resolved}</b> 已解决</span>
+          <span className="stat frames">已接收 {seq * campusCameras.length} 帧</span>
         </div>
         <div className="duty-actions">
           <button type="button" onClick={() => setPanel('threshold')}>
@@ -258,6 +268,10 @@ export function DutyApp() {
           <div className="dialog wide" onClick={(event) => event.stopPropagation()}>
             <h3>南丰小学永联校区</h3>
             <p>张家港市南丰镇永联路 288 号。2014 年秋新校舍启用，由南丰镇和永联村共同建设。</p>
+            <figure className="campus-plan">
+              <img src="/campus/yonglian-plan.jpg" alt="南丰小学永联校区总平面" />
+              <figcaption>校园总平面</figcaption>
+            </figure>
             <div className="campus-grid">
               {campusFacts.map((item) => (
                 <div key={item.label}>
@@ -395,6 +409,7 @@ function CameraFeed({ cameraId, onClose }: { cameraId: string; onClose: () => vo
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
   if (incident.kind === 'guard') {
     const behavior = guardLabel(incident.guard)
+    const clip = incident.guard === 'phone' ? guardPhoneFootage : monitorFootage.guard
     return (
       <div className="monitor">
         <header>
@@ -405,8 +420,8 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
             关
           </button>
         </header>
-        <img src={monitorFootage.guard.gif} alt={monitorFootage.guard.title} />
-        <p>对照用的画面，不是永联校区此刻的信号。{monitorFootage.guard.detail}</p>
+        <img src={clip.gif} alt={clip.title} />
+        <p>对照用的画面，不是永联校区此刻的信号。{clip.detail}</p>
       </div>
     )
   }

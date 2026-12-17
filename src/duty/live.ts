@@ -51,6 +51,16 @@ export function alertNotice(grade: AlertGrade, notify: NotifyTargets) {
   return { grade, who, tone: 'light' as const }
 }
 
+export type Handling = '待通知' | '已通知' | '处理中'
+
+/** 识别之后先通知，再进入处理。时间是演示用的，不是真实派单。 */
+export function incidentHandling(startedAt: number, now: number): Handling {
+  const age = Math.max(0, now - startedAt)
+  if (age < 20_000) return '待通知'
+  if (age < 60_000) return '已通知'
+  return '处理中'
+}
+
 /**
  * 轻中重看模型对这一帧的置信度，纵火、踩踏、安保异常用同一套线。
  * 米数、人数、分钟只描述现场，不决定等级。
