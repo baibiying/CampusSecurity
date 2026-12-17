@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { CameraDef, Landmark } from './model'
+import { campusCameras, type CameraDef } from './model'
+import { alertNotice, crowdLayers, formatClock, formatDuration, placeFromGate, type LiveIncident, type NotifyTargets } from './live'
 
 interface View {
   lng: number
@@ -15,25 +16,46 @@ function worldPoint(lng: number, lat: number, zoom: number) {
   return { x, y }
 }
 
+function metersToPx(meters: number, lat: number, zoom: number) {
+  const metersPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom
+  return meters / metersPerPx
+}
+
 export function RealMap({
   cameras,
-  landmarks,
   activeId,
   alertIds,
   view,
+  incidents,
+  notify,
+  tick,
   onPick,
+  onOpen,
 }: {
   cameras: CameraDef[]
-  landmarks: Landmark[]
   activeId: string
   alertIds: string[]
   view: View
+  incidents: LiveIncident[]
+  notify: NotifyTargets
+  tick: number
   onPick: (id: string) => void
+  onOpen: (incident: LiveIncident) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const hideTimer = useRef<number | null>(null)
   const [size, setSize] = useState({ w: 900, h: 640 })
   const [origin, setOrigin] = useState(view)
+  const [hoverId, setHoverId] = useState<string | null>(null)
   const drag = useRef<{ x: number; y: number; lng: number; lat: number } | null>(null)
+
+  const showIncident = (id: string) => {
+    if (hideTimer.current) window.clearTimeout(hideTimer.current)
+    setHoverId(id)
+  }
+  const hideIncident = () => {
+    hideTimer.current = window.setTimeout(() => setHoverId(null), 140)
+  }
 
   useEffect(() => {
     setOrigin(view)
@@ -69,7 +91,15 @@ export function RealMap({
     return { left: point.x - left, top: point.y - top }
   }
 
+  const hovered = incidents.find((item) => item.id === hoverId) ?? null
+  const hoveredPoint = hovered ? place(hovered.lng, hovered.lat) : null
+  const mapRect = box.current?.getBoundingClientRect()
+  const popStyle =
+    hoveredPoint && mapRect ? popupPosition(mapRect.left + hoveredPoint.left, mapRect.top + hoveredPoint.top) : null
+
   const onPointerDown = (event: PointerEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button')) return
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     drag.current = { x: event.clientX, y: event.clientY, lng: origin.lng, lat: origin.lat }
   }
@@ -87,6 +117,7 @@ export function RealMap({
   }
 
   return (
+    <>
     <div
       className="realmap"
       ref={box}
@@ -117,12 +148,39 @@ export function RealMap({
           </span>
         )
       })}
-      {landmarks.map((item) => {
-        const pos = place(item.lng, item.lat)
-        return (
-          <span key={item.name} className="landmark" style={pos}>
-            {item.name}
-          </span>
+      {incidents.map((incident) => {
+        const pos = place(incident.lng, incident.lat)
+        const radius = metersToPx(incident.spreadMeters, incident.lat, zoom)
+        return incident.kind === 'fire' ? (
+          <FireMark
+            key={incident.id}
+            left={pos.left}
+            top={pos.top}
+            radius={radius}
+            incident={incident}
+            tick={tick}
+            onShow={showIncident}
+            onHide={hideIncident}
+            onOpen={() => {
+              setHoverId(null)
+              onOpen(incident)
+            }}
+          />
+        ) : (
+          <CrushMark
+            key={incident.id}
+            left={pos.left}
+            top={pos.top}
+            radius={radius}
+            incident={incident}
+            tick={tick}
+            onShow={showIncident}
+            onHide={hideIncident}
+            onOpen={() => {
+              setHoverId(null)
+              onOpen(incident)
+            }}
+          />
         )
       })}
       {cameras.map((cam, index) => {
@@ -133,8 +191,20 @@ export function RealMap({
             type="button"
             className={`pin ${cam.id === activeId ? 'on' : ''} ${alertIds.includes(cam.id) ? 'hot' : ''}`}
             style={pos}
+            onMouseEnter={() => {
+              const hit = incidents.find((item) => item.cameraId === cam.id)
+              if (hit) showIncident(hit.id)
+            }}
+            onMouseLeave={hideIncident}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation()
+              const hit = incidents.find((item) => item.cameraId === cam.id)
+              if (hit) {
+                setHoverId(null)
+                onOpen(hit)
+                return
+              }
               onPick(cam.id)
             }}
           >
@@ -150,7 +220,256 @@ export function RealMap({
           −
         </button>
       </div>
-      <div className="map-credit">南丰小学永联校区卫星图 · 底图：高德地图</div>
+      <div className="map-credit">南丰小学永联校区卫星图 · 底图：高德地图 · 事件随监控帧更新</div>
     </div>
+    {hovered && popStyle ? (
+      <EventCard incident={hovered} notify={notify} style={popStyle} onShow={showIncident} onHide={hideIncident} />
+    ) : null}
+    </>
+  )
+}
+
+function FireMark({
+  left,
+  top,
+  radius,
+  incident,
+  tick,
+  onShow,
+  onHide,
+  onOpen,
+}: {
+  left: number
+  top: number
+  radius: number
+  incident: LiveIncident
+  tick: number
+  onShow: (id: string) => void
+  onHide: () => void
+  onOpen: () => void
+}) {
+  const glow = 40 + radius * 1.5
+  const count = Math.max(5, 4 + Math.round(incident.severity * 6))
+  const flames = Array.from({ length: count }, (_, index) => {
+    const angle = (index / count) * Math.PI * 2 + tick * 0.2
+    const ring = index === 0 ? 0 : 12 + (index % 3) * 9
+    return {
+      x: Math.cos(angle) * ring,
+      y: Math.sin(angle) * ring * 0.42 - 16,
+      h: (index === 0 ? 46 : 30) + incident.severity * 14 * (0.55 + (index % 3) * 0.2),
+      delay: (index % 7) * 0.07,
+    }
+  })
+  return (
+    <div className="incident" style={{ left, top }}>
+      <span
+        className="fire-zone"
+        style={{ width: glow * 2, height: glow * 2, opacity: 0.55 + incident.severity * 0.35 }}
+      />
+      <span className="fire-core" style={{ width: glow * 0.72, height: glow * 0.72 }} />
+      {flames.map((flame, index) => (
+        <span
+          key={index}
+          className="flame-wrap"
+          style={{ left: `calc(50% + ${flame.x}px)`, top: `calc(50% + ${flame.y}px)` }}
+        >
+        <svg
+          className="flame"
+          viewBox="0 0 24 36"
+          style={{
+            width: flame.h * 0.62,
+            height: flame.h,
+            animationDelay: `${flame.delay}s`,
+          }}
+          aria-hidden
+        >
+          <path
+            fill={index % 3 === 0 ? '#ffd56a' : index % 3 === 1 ? '#ff8a1e' : '#e23b12'}
+            d="M12 34c7.2 0 10-6.2 8.2-12.4-1.2 3.2-3.4 4.2-4.4 2.6 1.8-5.6-.6-11.2-3.8-15.6-1 4.2-2.2 6.2-4.2 7.2 1.2-5.2-.8-9.6-3.8-13.4.2 6.4-2.6 10.6-4 14.4C-1 22.2.4 29.6 5.2 33.2 7.2 34.6 9.4 34 12 34z"
+          />
+        </svg>
+        </span>
+      ))}
+      <em className="incident-label" style={{ top: -(glow + 18) }}>
+        纵火 · {incident.spreadMeters.toFixed(0)} 米
+      </em>
+      <HitZone radius={glow} label="纵火详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
+    </div>
+  )
+}
+
+function CrushMark({
+  left,
+  top,
+  radius,
+  incident,
+  tick,
+  onShow,
+  onHide,
+  onOpen,
+}: {
+  left: number
+  top: number
+  radius: number
+  incident: LiveIncident
+  tick: number
+  onShow: (id: string) => void
+  onHide: () => void
+  onOpen: () => void
+}) {
+  const layers = crowdLayers(incident.people)
+  const shown = Math.min(14, Math.max(6, incident.people))
+  const crowd = 30 + radius
+  const people = Array.from({ length: layers }, (_, layer) => {
+    const count = Math.max(5, Math.round(shown / layers) - layer)
+    return Array.from({ length: count }, (_, index) => {
+      const angle = (index / count) * Math.PI * 2 + layer * 0.4 + Math.sin(tick / 2 + index) * 0.1
+      const ring = crowd * (0.85 - layer * 0.16)
+      return {
+        x: Math.cos(angle) * ring,
+        y: Math.sin(angle) * ring * 0.58 - layer * 18,
+        layer,
+        delay: ((index + layer) % 6) * 0.1,
+      }
+    })
+  }).flat()
+  return (
+    <div className="incident" style={{ left, top }}>
+      <span className="crush-zone" style={{ width: crowd * 2.3, height: crowd * 1.7 }} />
+      {people.map((person, index) => (
+        <span
+          key={index}
+          className={`crowd-wrap layer-${person.layer}`}
+          style={{ left: `calc(50% + ${person.x}px)`, top: `calc(50% + ${person.y}px)`, zIndex: person.layer + 1 }}
+        >
+          <svg className="crowd-person" viewBox="0 0 20 32" style={{ animationDelay: `${person.delay}s` }} aria-hidden>
+            <circle cx="10" cy="5.5" r="3.4" />
+            <path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" />
+          </svg>
+        </span>
+      ))}
+      <em className="incident-label" style={{ top: crowd + 16 }}>
+        踩踏 · {incident.people} 人
+      </em>
+      <HitZone radius={crowd} label="踩踏详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
+    </div>
+  )
+}
+
+function HitZone({
+  radius,
+  label,
+  onShow,
+  onHide,
+  onOpen,
+}: {
+  radius: number
+  label: string
+  onShow: () => void
+  onHide: () => void
+  onOpen: () => void
+}) {
+  const size = Math.max(radius * 2, 64)
+  return (
+    <button
+      type="button"
+      className="incident-hit"
+      aria-label={label}
+      style={{ width: size, height: size }}
+      onMouseEnter={onShow}
+      onMouseLeave={onHide}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen()
+      }}
+    />
+  )
+}
+
+function popupPosition(x: number, y: number) {
+  const width = 260
+  const height = 280
+  const left = x + 24 + width > window.innerWidth ? x - width - 20 : x + 24
+  const top = Math.min(Math.max(12, y - 36), window.innerHeight - height - 12)
+  return { left, top }
+}
+
+function EventCard({
+  incident,
+  notify,
+  style,
+  onShow,
+  onHide,
+}: {
+  incident: LiveIncident
+  notify: NotifyTargets
+  style: { left: number; top: number }
+  onShow: (id: string) => void
+  onHide: () => void
+}) {
+  const camera = campusCameras.find((item) => item.id === incident.cameraId)
+  const where = placeFromGate(incident.lng, incident.lat)
+  const layers = crowdLayers(incident.people)
+  const notice = alertNotice(incident.grade, notify)
+  const area = Math.round(Math.PI * incident.spreadMeters * incident.spreadMeters)
+  const shift = [
+    where.east === 0 ? '' : `${where.east > 0 ? '偏东' : '偏西'} ${Math.abs(where.east)} 米`,
+    where.north === 0 ? '' : `${where.north > 0 ? '偏北' : '偏南'} ${Math.abs(where.north)} 米`,
+  ]
+    .filter(Boolean)
+    .join('，')
+  return (
+    <aside
+      className="event-pop"
+      style={style}
+      onMouseEnter={() => onShow(incident.id)}
+      onMouseLeave={onHide}
+    >
+      <h3>{incident.kind === 'fire' ? '纵火' : '人员踩踏'}</h3>
+      <p className="where">
+        {where.dir}
+        {where.dist > 0 ? ` · 距正门约 ${where.dist} 米` : ''}
+      </p>
+      <dl>
+        <dt>地点</dt>
+        <dd>
+          {camera?.place ?? '校园'} · {incident.name}
+        </dd>
+        <dt>方位</dt>
+        <dd>{shift || '就在正门'}</dd>
+        <dt>起始</dt>
+        <dd>{formatClock(incident.startedAt)}</dd>
+        <dt>持续</dt>
+        <dd>{formatDuration(incident.updatedAt - incident.startedAt)}</dd>
+        {incident.kind === 'fire' ? (
+          <>
+            <dt>火势</dt>
+            <dd>{Math.round(incident.severity * 100)}%</dd>
+            <dt>蔓延</dt>
+            <dd>
+              半径 {incident.spreadMeters.toFixed(0)} 米，约 {area} ㎡
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>人群</dt>
+            <dd>
+              约 {incident.people} 人，{layers} 层堆叠
+            </dd>
+            <dt>范围</dt>
+            <dd>半径 {incident.spreadMeters.toFixed(0)} 米</dd>
+          </>
+        )}
+        <dt>等级</dt>
+        <dd>
+          {notice.grade} · 通知{notice.who}
+        </dd>
+        <dt>来源</dt>
+        <dd>
+          {incident.name}摄像头 · 第 {incident.frames} 帧
+        </dd>
+      </dl>
+    </aside>
   )
 }

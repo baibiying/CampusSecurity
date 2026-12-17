@@ -1,436 +1,237 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { campusCameras, campusFacts, campusView, incidentTriggers, type IncidentKind } from './model'
 import {
-  campusFacts,
-  defaultRules,
-  ruleLabel,
-  schoolCameras,
-  schoolScenes,
-  schoolView,
-  staff,
-  type CameraDef,
-  type Rules,
-  type SceneDef,
-} from './model'
+  alertNotice,
+  crowdLayers,
+  defaultThresholds,
+  formatClock,
+  formatDuration,
+  ingestFrames,
+  notifyLabel,
+  notifyOptions,
+  type AlertThresholds,
+  type ArmedWatch,
+  type LiveIncident,
+} from './live'
+import { monitorFootage } from './footage'
 import { RealMap } from './RealMap'
 
-type TaskStatus = '待处理' | '已派单' | '已处理'
-
-interface Task {
-  id: string
-  sceneId: string
-  cameraId: string
-  title: string
-  detail: string
-  status: TaskStatus
-  assignee: string
-  at: number
-  note: string
-}
-
-interface Watch {
-  token: string
-  sceneId: string
-  elapsed: number
-  phase: 'watching' | 'alerted' | 'ignored'
-}
-
-const RULE_STORE = 'yonglian-duty-rules'
-
-function loadRules(): Rules {
-  try {
-    const raw = localStorage.getItem(RULE_STORE)
-    if (!raw) return defaultRules
-    const saved = JSON.parse(raw) as Partial<Rules>
-    return {
-      away: saved.away ?? defaultRules.away,
-      phone: saved.phone ?? defaultRules.phone,
-      missing: saved.missing ?? defaultRules.missing,
-    }
-  } catch {
-    return defaultRules
-  }
-}
-
 export function DutyApp() {
-  const [rules, setRules] = useState<Rules>(loadRules)
-  const [shiftMin, setShiftMin] = useState(13)
-  const [ignored, setIgnored] = useState(1)
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [watch, setWatch] = useState<Watch | null>(null)
-  const [selectedCam, setSelectedCam] = useState('g1')
-  const [panel, setPanel] = useState<null | 'campus' | 'rules' | 'handover' | 'need'>(null)
-  const [assignee, setAssignee] = useState(staff.find((person) => person.id === 's5')?.name ?? staff[0].name)
-  const [stall, setStall] = useState(false)
-  const [needText, setNeedText] = useState('')
-  const [needs, setNeeds] = useState<string[]>([])
-  const finished = useRef(new Set<string>())
-
-  const cameras = schoolCameras
-  const scenes = schoolScenes
-  const scene = scenes.find((s) => s.id === watch?.sceneId) ?? null
-  const openTasks = tasks.filter((t) => t.status !== '已处理')
-  const activeCamera =
-    cameras.find((c) => c.id === (scene?.cameraId ?? selectedCam)) ?? cameras[0]
+  const [armed, setArmed] = useState<ArmedWatch[]>(() => {
+    const startedAt = Date.now()
+    return [
+      { cameraId: 'teach', kind: 'fire', sinceSeq: 0, startedAt },
+      { cameraId: 'field', kind: 'crush', sinceSeq: 0, startedAt },
+    ]
+  })
+  const [seq, setSeq] = useState(1)
+  const [selectedCam, setSelectedCam] = useState('teach')
+  const [panel, setPanel] = useState<null | 'campus' | 'threshold'>(null)
+  const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
+  const [monitor, setMonitor] = useState<LiveIncident | null>(null)
 
   useEffect(() => {
-    localStorage.setItem(RULE_STORE, JSON.stringify(rules))
-  }, [rules])
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setShiftMin((n) => n + 1)
-      setWatch((current) =>
-        current && current.phase === 'watching'
-          ? { ...current, elapsed: current.elapsed + 1 }
-          : current,
-      )
-    }, 1000)
-    return () => window.clearInterval(timer)
+    for (const clip of Object.values(monitorFootage)) {
+      if (!clip.gif) continue
+      const img = new Image()
+      img.src = clip.gif
+    }
   }, [])
 
   useEffect(() => {
-    if (!watch || watch.phase !== 'watching') return
-    const currentScene = schoolScenes.find((s) => s.id === watch.sceneId)
-    if (!currentScene) return
-    const limit = currentScene.shouldAlert ? rules[currentScene.ruleKey] : currentScene.wait
-    if (watch.elapsed < limit || finished.current.has(watch.token)) return
-    finished.current.add(watch.token)
-    if (currentScene.shouldAlert) {
-      setTasks((prev) => [
-        {
-          id: `T${watch.token}`,
-          sceneId: currentScene.id,
-          cameraId: currentScene.cameraId,
-          title: currentScene.taskTitle,
-          detail: currentScene.taskDetail,
-          status: '待处理',
-          assignee: '',
-          at: 0,
-          note: '',
-        },
-        ...prev,
-      ])
-      setWatch((current) =>
-        current?.token === watch.token ? { ...current, phase: 'alerted' } : current,
-      )
-      return
-    }
-    setIgnored((count) => count + 1)
-    setWatch((current) =>
-      current?.token === watch.token ? { ...current, phase: 'ignored' } : current,
-    )
-  }, [watch, rules])
+    const timer = window.setInterval(() => setSeq((current) => current + 1), 800)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const { frames, incidents } = useMemo(
+    () => ingestFrames(armed, seq, campusCameras, Date.now(), thresholds),
+    [armed, seq, thresholds],
+  )
 
   useEffect(() => {
-    if (!stall) return
-    const timer = window.setInterval(() => {
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.status === '已派单' && !t.note.includes('还没人到')
-            ? { ...t, note: `已派给${t.assignee}，超时还没人到，已提醒主管蒋涛` }
-            : t,
-        ),
-      )
-    }, 4000)
-    return () => window.clearInterval(timer)
-  }, [stall])
+    setMonitor((current) => (current && incidents.some((item) => item.id === current.id) ? current : null))
+  }, [incidents])
+  const frameOf = (id: string) => frames.find((frame) => frame.cameraId === id)
+  const latest = frames[0]
 
-  const groups = useMemo(() => {
-    const map = new Map<string, SceneDef[]>()
-    scenes.forEach((item) => {
-      map.set(item.group, [...(map.get(item.group) ?? []), item])
+  const toggle = (cameraId: string, kind: IncidentKind) => {
+    setSelectedCam(cameraId)
+    setArmed((prev) => {
+      const on = prev.some((item) => item.cameraId === cameraId && item.kind === kind)
+      if (on) return prev.filter((item) => item.cameraId !== cameraId)
+      return [
+        ...prev.filter((item) => item.cameraId !== cameraId),
+        { cameraId, kind, sinceSeq: seq, startedAt: Date.now() },
+      ]
     })
-    return [...map.entries()]
-  }, [scenes])
-
-  const start = (item: SceneDef) => {
-    setSelectedCam(item.cameraId)
-    setWatch({ token: `${item.id}-${Date.now()}`, sceneId: item.id, elapsed: 0, phase: 'watching' })
-    setPanel(null)
   }
-
-  const dispatch = (id: string) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: '已派单', assignee, at: shiftMin } : t)),
-    )
-  }
-
-  const finish = (id: string) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: '已处理', note: t.note || '现场已处理' } : t)),
-    )
-  }
-
-  const handover = () => {
-    setTasks((prev) => prev.filter((t) => t.status !== '已处理'))
-    setShiftMin(0)
-    setPanel(null)
-  }
-
-  const limit = scene ? (scene.shouldAlert ? rules[scene.ruleKey] : scene.wait) : 0
-  const remain = scene && watch ? Math.max(limit - watch.elapsed, 0) : 0
 
   return (
     <div className="duty">
       <header className="duty-top">
         <div className="duty-title">
-          <strong>校门保安值班台</strong>
-          <span>南丰小学永联校区 · 接现有摄像头</span>
+          <strong>校园安防实况</strong>
+          <span>南丰小学永联校区 · 监控画面实时接入</span>
         </div>
         <div className="duty-stats">
-          <b>{cameras.length}</b> 路在看
-          <b className={openTasks.length ? 'hot' : ''}>{openTasks.length}</b> 件要你处理
-          <b>{ignored}</b> 次路过，没打扰你
-          <span>已值班 {shiftMin} 分钟</span>
+          <b>{campusCameras.length}</b> 路在传
+          <b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件
+          <span>已接收 {seq * campusCameras.length} 帧</span>
         </div>
         <div className="duty-actions">
+          <button type="button" onClick={() => setPanel('threshold')}>
+            通知门槛
+          </button>
           <button type="button" onClick={() => setPanel('campus')}>
             校园概况
-          </button>
-          <button type="button" onClick={() => setPanel('handover')}>
-            交接班
-          </button>
-          <button type="button" onClick={() => setPanel('rules')}>
-            怎么判断的
-          </button>
-          <button type="button" className="solid" onClick={() => setPanel('need')}>
-            聊需求
           </button>
         </div>
       </header>
 
       <div className="duty-body">
         <aside className="sim">
-          <h3>现场模拟</h3>
-          <p>点一下，相当于这件事真的发生在监控里。</p>
-          {groups.map(([name, items]) => (
-            <div key={name}>
-              <div className="sim-group">{name}</div>
-              {items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={watch?.sceneId === item.id ? 'on' : ''}
-                  onClick={() => start(item)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          ))}
-          <label className="stall">
-            <input
-              type="checkbox"
-              checked={stall}
-              onChange={(e) => setStall(e.target.checked)}
-            />
-            派了单，没人去处理
-          </label>
+          <h3>监控接入</h3>
+          <p>六路画面一直在进。识别算法还没接，点一下等于这一路已经认出事件，后面的帧会继续改地图上的火势和人群。</p>
+          {incidentTriggers.map((item) => {
+            const on = armed.some((watch) => watch.cameraId === item.cameraId && watch.kind === item.kind)
+            return (
+              <button
+                key={item.label}
+                type="button"
+                className={on ? 'on' : ''}
+                onClick={() => toggle(item.cameraId, item.kind)}
+              >
+                {on ? `结束 · ${item.label}` : item.label}
+              </button>
+            )
+          })}
         </aside>
 
         <section className="stage">
           <RealMap
-            cameras={cameras}
-            landmarks={[]}
-            activeId={activeCamera.id}
-            alertIds={openTasks.map((t) => t.cameraId)}
-            view={schoolView}
-            onPick={(id) => {
-              setSelectedCam(id)
-              setWatch(null)
-            }}
+            cameras={campusCameras}
+            activeId={selectedCam}
+            alertIds={incidents.map((item) => item.cameraId)}
+            view={campusView}
+            incidents={incidents}
+            notify={thresholds.notify}
+            tick={seq}
+            onPick={setSelectedCam}
+            onOpen={setMonitor}
           />
-
-          {scene && watch ? (
-            <div className="viewer">
-              <div className="viewer-bar">
-                <span>
-                  {activeCamera.name} · {scene.seeing}
-                </span>
-                <div>
-                  <button type="button" onClick={() => setPanel('rules')}>
-                    看它在比什么
-                  </button>
-                  <button type="button" onClick={() => setWatch(null)}>
-                    关
-                  </button>
-                </div>
-              </div>
-              <ScenePicture camera={activeCamera} scene={scene} phase={watch.phase} />
-              <div className="viewer-cap">
-                {watch.phase === 'watching' && scene.shouldAlert
-                  ? `${scene.seeing}。已观察 ${watch.elapsed} 分钟，满 ${limit} 分钟才报给你。`
-                  : null}
-                {watch.phase === 'watching' && !scene.shouldAlert
-                  ? `${scene.seeing}。再看 ${remain} 分钟确认要不要打扰你。`
-                  : null}
-                {watch.phase === 'alerted' ? '时间到了，这件事已经放到右边，等你处理。' : null}
-                {watch.phase === 'ignored' ? `不报。${scene.quietReason}。` : null}
-              </div>
-            </div>
-          ) : null}
-
-          {watch?.phase === 'watching' ? (
+          {monitor ? null : (
             <div className="ticker">
-              已在 {activeCamera.name}。{scene?.seeing}。再等 {remain} 分钟看它报不报。
+              最新帧 {latest ? new Date(latest.at).toLocaleTimeString('zh-CN', { hour12: false }) : ''} · 第 {seq} 帧
+              {incidents.length
+                ? ` · ${incidents.map((item) => `${item.name}${item.kind === 'fire' ? '纵火' : '踩踏'}`).join('、')}`
+                : ' · 暂无事件'}
             </div>
-          ) : null}
+          )}
+          {monitor ? <Monitor incident={monitor} onClose={() => setMonitor(null)} /> : null}
         </section>
 
-        <aside className={`inbox ${openTasks.length ? 'busy' : ''}`}>
-          <h3>要你处理</h3>
-          {openTasks.length === 0 ? (
+        <aside className={`inbox ${incidents.length ? 'busy' : ''}`}>
+          <h3>地图上的实况</h3>
+          <p className="notice-rule">
+            轻通知{notifyLabel(thresholds.notify.轻)}，中通知{notifyLabel(thresholds.notify.中)}，重通知
+            {notifyLabel(thresholds.notify.重)}。
+          </p>
+          {incidents.length === 0 ? (
             <div className="inbox-empty">
-              <strong>现在没有要你看的</strong>
-              <p>画面都在旁边盯着，有事才会出现在这里。</p>
+              <strong>画面在传，还没有事件</strong>
+              <p>某一路认出纵火或踩踏后，出事地点会按后续帧变。</p>
             </div>
           ) : (
-            openTasks.map((task) => (
-              <article key={task.id} className="task">
+            incidents.map((item) => {
+              const notice = alertNotice(item.grade, thresholds.notify)
+              return (
+              <article key={item.id} className="task">
                 <div className="task-top">
-                  <strong>{task.title}</strong>
-                  <span>{task.status}</span>
+                  <strong>{item.kind === 'fire' ? '纵火' : '人员踩踏'}</strong>
+                  <span>第 {item.frames} 帧</span>
                 </div>
-                <p>{task.detail}</p>
-                {task.note ? <p className="warn-line">{task.note}</p> : null}
-                {task.status === '待处理' ? (
-                  <div className="task-ops">
-                    <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-                      {staff.map((s) => (
-                        <option key={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" onClick={() => dispatch(task.id)}>
-                      派给{assignee}
-                    </button>
-                    <button type="button" className="done" onClick={() => finish(task.id)}>
-                      我已经处理了
-                    </button>
-                  </div>
-                ) : (
-                  <div className="task-ops">
-                    <span>已派给 {task.assignee}</span>
-                    <button type="button" className="done" onClick={() => finish(task.id)}>
-                      现场处理完了
-                    </button>
-                  </div>
-                )}
+                <p className={`notice ${notice.tone}`}>
+                  {notice.grade} · 通知{notice.who}
+                </p>
+                <p>
+                  {item.name}
+                  {item.kind === 'fire'
+                    ? ` · 火势 ${Math.round(item.severity * 100)}% · 蔓延 ${item.spreadMeters.toFixed(0)} 米`
+                    : ` · 约 ${item.people} 人 · 堆叠 ${crowdLayers(item.people)} 层 · 范围 ${item.spreadMeters.toFixed(0)} 米`}
+                </p>
+                <p className="warn-line">
+                  {formatClock(item.startedAt)} 开始 · 已持续 {formatDuration(item.updatedAt - item.startedAt)}
+                </p>
+                <div className="task-ops">
+                  <button type="button" onClick={() => setMonitor(item)}>
+                    看监控画面
+                  </button>
+                  <button type="button" onClick={() => toggle(item.cameraId, item.kind)}>
+                    这路不再报
+                  </button>
+                </div>
               </article>
-            ))
+              )
+            })
           )}
         </aside>
       </div>
 
       <footer className="film">
-        {cameras.map((cam, index) => {
-          const watchingThis = scene?.cameraId === cam.id && watch?.phase === 'watching'
-          const needLook = openTasks.some((t) => t.cameraId === cam.id)
+        {campusCameras.map((camera, index) => {
+          const hit = frameOf(camera.id)?.recognition
           return (
             <button
-              key={cam.id}
+              key={camera.id}
               type="button"
-              className={`thumb ${activeCamera.id === cam.id ? 'on' : ''} ${needLook ? 'alert' : ''}`}
-              onClick={() => {
-                setSelectedCam(cam.id)
-              }}
+              className={`thumb ${selectedCam === camera.id ? 'on' : ''} ${hit ? 'alert' : ''}`}
+              onClick={() => setSelectedCam(camera.id)}
             >
-              <ScenePicture camera={cam} scene={watchingThis ? scene : null} phase={watchingThis ? watch?.phase ?? 'watching' : 'idle'} mini />
+              <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
+                <i className="scan" />
+                <b>#{seq}</b>
+                {hit?.kind === 'fire' ? <span className="feed-mark flame-mark" /> : null}
+                {hit?.kind === 'crush' ? (
+                  <span className="feed-crowd">
+                    <Person />
+                    <Person />
+                    <Person />
+                  </span>
+                ) : null}
+              </div>
               <em>
-                {index + 1} {cam.name}
-                {watchingThis ? ` · 观察 ${watch?.elapsed}/${limit} 分钟` : ''}
-                {needLook ? ' · 要你看' : ''}
+                {index + 1} {camera.name}
+                {hit ? (hit.kind === 'fire' ? ' · 纵火' : ' · 踩踏') : ' · 在传'}
               </em>
             </button>
           )
         })}
       </footer>
 
-      {panel ? (
+      {panel === 'threshold' ? (
+        <ThresholdDialog thresholds={thresholds} onChange={setThresholds} onClose={() => setPanel(null)} />
+      ) : null}
+
+      {panel === 'campus' ? (
         <div className="mask" onClick={() => setPanel(null)}>
-          <div className={`dialog ${panel === 'campus' ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()}>
-            {panel === 'campus' ? (
-              <>
-                <h3>南丰小学永联校区</h3>
-                <p>张家港市南丰镇永联路 288 号。2014 年秋新校舍启用，由南丰镇和永联村共同建设。</p>
-                <div className="campus-grid">
-                  {campusFacts.map((item) => (
-                    <div key={item.label}>
-                      <b>{item.value}</b>
-                      <span>{item.label}</span>
-                    </div>
-                  ))}
+          <div className="dialog wide" onClick={(event) => event.stopPropagation()}>
+            <h3>南丰小学永联校区</h3>
+            <p>张家港市南丰镇永联路 288 号。2014 年秋新校舍启用，由南丰镇和永联村共同建设。</p>
+            <div className="campus-grid">
+              {campusFacts.map((item) => (
+                <div key={item.label}>
+                  <b>{item.value}</b>
+                  <span>{item.label}</span>
                 </div>
-                <p>
-                  学生都来自农村，约四分之三是来自全国 21 个省区市的新市民子女。校园有 300
-                  米跑道运动场，以及体育馆、图书馆、科技馆、交通安全教育馆和永联教育形象馆。
-                </p>
-                <p className="campus-note">
-                  学生人数为 2015 年公开报道；建筑面积、班级和教室是新校落成时的公开数字。
-                </p>
-              </>
-            ) : null}
-            {panel === 'rules' ? (
-              <>
-                <h3>怎么判断该不该叫你</h3>
-                <p>时间按演示走：1 秒当作 1 分钟。没到时间、或明显是路过，就不进右侧。</p>
-                {(Object.keys(rules) as (keyof Rules)[]).map((key) => (
-                  <label key={key} className="rule">
-                    <span>
-                      {ruleLabel(key)}：{rules[key]} 分钟
-                    </span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={key === 'missing' ? 15 : 8}
-                      value={rules[key]}
-                      onChange={(e) =>
-                        setRules((prev) => ({ ...prev, [key]: Number(e.target.value) }))
-                      }
-                    />
-                  </label>
-                ))}
-              </>
-            ) : null}
-            {panel === 'handover' ? (
-              <>
-                <h3>交接班</h3>
-                <p>本班已值班 {shiftMin} 分钟，放过 {ignored} 件不该报的，还剩 {openTasks.length} 件没处理完。</p>
-                <p>交接后，已处理的单清掉，没处理完的留给下一班。</p>
-                <button type="button" className="solid" onClick={handover}>
-                  交给下一班
-                </button>
-              </>
-            ) : null}
-            {panel === 'need' ? (
-              <>
-                <h3>现场还缺什么</h3>
-                <p>值班时想到的规则或点位，记在这里，方便回去改系统。</p>
-                <textarea
-                  rows={4}
-                  value={needText}
-                  placeholder="例如：放学时段离岗超过 1 分钟就报"
-                  onChange={(e) => setNeedText(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="solid"
-                  onClick={() => {
-                    if (!needText.trim()) return
-                    setNeeds((prev) => [needText.trim(), ...prev])
-                    setNeedText('')
-                  }}
-                >
-                  记下来
-                </button>
-                <ul>
-                  {needs.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
+              ))}
+            </div>
+            <p>
+              学生都来自农村，约四分之三是来自全国 21 个省区市的新市民子女。校园有 300
+              米跑道运动场，以及体育馆、图书馆、科技馆、交通安全教育馆和永联教育形象馆。
+            </p>
+            <p className="campus-note">
+              学生人数为 2015 年公开报道；建筑面积、班级和教室是新校落成时的公开数字。
+            </p>
             <button type="button" className="close-dialog" onClick={() => setPanel(null)}>
               关闭
             </button>
@@ -441,29 +242,179 @@ export function DutyApp() {
   )
 }
 
-function ScenePicture({
-  camera,
-  scene,
-  phase,
-  mini = false,
+function ThresholdDialog({
+  thresholds,
+  onChange,
+  onClose,
 }: {
-  camera: CameraDef
-  scene: SceneDef | null
-  phase: Watch['phase'] | 'idle'
-  mini?: boolean
+  thresholds: AlertThresholds
+  onChange: (next: AlertThresholds) => void
+  onClose: () => void
 }) {
-  const show = scene && scene.cameraId === camera.id
   return (
-    <div className={`picture ${camera.scene} ${mini ? 'mini' : ''}`}>
-      <i className="cam-tag">
-        {camera.name}
-        {mini ? '' : ' · 模拟画面'}
-      </i>
-      <span className="floor" />
-      {show ? (
-        <span className={`person ${scene.shouldAlert && phase !== 'idle' ? scene.ruleKey : 'ok'}`} />
-      ) : null}
-      {show && scene.shouldAlert && phase === 'alerted' ? <b className="flag">要处理</b> : null}
+    <div className="mask" onClick={onClose}>
+      <div className="dialog" onClick={(event) => event.stopPropagation()}>
+        <h3>通知门槛</h3>
+        <section className="threshold-group">
+          <h4>通知谁</h4>
+          {(['轻', '中', '重'] as const).map((grade) => (
+            <div key={grade} className="notify-row">
+              <span>{grade}</span>
+              <div className="notify-picks">
+                {notifyOptions.map((who) => (
+                  <label key={who}>
+                    <input
+                      type="checkbox"
+                      checked={thresholds.notify[grade].includes(who)}
+                      onChange={(event) => {
+                        const picked = notifyOptions.filter((option) =>
+                          option === who ? event.target.checked : thresholds.notify[grade].includes(option),
+                        )
+                        onChange({ ...thresholds, notify: { ...thresholds.notify, [grade]: [...picked] } })
+                      }}
+                    />
+                    {who}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+        <section className="threshold-group">
+          <h4>纵火 · 看蔓延了几米</h4>
+          <p className="threshold">
+            <span>
+              轻
+              <b>不到 {thresholds.fireMid} 米</b>
+            </span>
+          </p>
+          <label className="threshold mid">
+            <span>
+              中
+              <b>{thresholds.fireMid} 米</b>
+            </span>
+            <input
+              type="range"
+              min={2}
+              max={thresholds.fireHeavy - 1}
+              step={1}
+              value={thresholds.fireMid}
+              onChange={(event) => onChange({ ...thresholds, fireMid: Number(event.target.value) })}
+            />
+          </label>
+          <label className="threshold heavy">
+            <span>
+              重
+              <b>{thresholds.fireHeavy} 米</b>
+            </span>
+            <input
+              type="range"
+              min={thresholds.fireMid + 1}
+              max={9}
+              step={1}
+              value={thresholds.fireHeavy}
+              onChange={(event) => onChange({ ...thresholds, fireHeavy: Number(event.target.value) })}
+            />
+          </label>
+        </section>
+        <section className="threshold-group">
+          <h4>踩踏 · 看这一处有多少人</h4>
+          <p className="threshold">
+            <span>
+              轻
+              <b>不到 {thresholds.crushMid} 人</b>
+            </span>
+          </p>
+          <label className="threshold mid">
+            <span>
+              中
+              <b>{thresholds.crushMid} 人</b>
+            </span>
+            <input
+              type="range"
+              min={6}
+              max={thresholds.crushHeavy - 2}
+              step={1}
+              value={thresholds.crushMid}
+              onChange={(event) => onChange({ ...thresholds, crushMid: Number(event.target.value) })}
+            />
+          </label>
+          <label className="threshold heavy">
+            <span>
+              重
+              <b>{thresholds.crushHeavy} 人</b>
+            </span>
+            <input
+              type="range"
+              min={thresholds.crushMid + 2}
+              max={24}
+              step={1}
+              value={thresholds.crushHeavy}
+              onChange={(event) => onChange({ ...thresholds, crushHeavy: Number(event.target.value) })}
+            />
+          </label>
+        </section>
+        <button type="button" className="close-dialog" onClick={onClose}>
+          关闭
+        </button>
+      </div>
     </div>
+  )
+}
+
+function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
+  const clip = monitorFootage[incident.kind]
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !clip.mp4) return
+    const begin = () => {
+      if (clip.startAt) video.currentTime = clip.startAt
+      video.play().catch(() => undefined)
+    }
+    video.src = clip.mp4
+    video.addEventListener('loadedmetadata', begin, { once: true })
+    return () => video.removeEventListener('loadedmetadata', begin)
+  }, [clip])
+
+  return (
+    <div className="monitor">
+      <header>
+        <strong>
+          {incident.name} · {clip.title}
+        </strong>
+        <button type="button" onClick={onClose}>
+          关
+        </button>
+      </header>
+      {clip.gif ? (
+        <img src={clip.gif} alt={clip.title} decoding="sync" fetchPriority="high" />
+      ) : clip.mp4 ? (
+        <video ref={videoRef} controls autoPlay muted loop playsInline />
+      ) : (
+        <p className="monitor-miss">
+          这段画面不能嵌进来播。
+          <a href={clip.href} target="_blank" rel="noreferrer">
+            在央视打开
+          </a>
+        </p>
+      )}
+      <p>
+        公开画面，用来对照这一类事件，不是永联校区此刻的信号。{clip.detail}{' '}
+        <a href={clip.href} target="_blank" rel="noreferrer">
+          出处
+        </a>
+      </p>
+    </div>
+  )
+}
+
+function Person() {
+  return (
+    <svg className="person-icon" viewBox="0 0 20 32" aria-hidden>
+      <circle cx="10" cy="5.5" r="3.4" />
+      <path d="M5 13c1.6-2.4 8.4-2.4 10 0l1.6 8h-3.2l-.8 8H7.4l-.8-8H3.4z" />
+    </svg>
   )
 }
