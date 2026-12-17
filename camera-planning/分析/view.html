@@ -8,6 +8,9 @@ header,.row,.group,.flex,.facts,.label,.item,.numbers,nav{display:flex;align-ite
 header{background:white;border-bottom:1px solid var(--rule);padding:13px 24px;gap:14px;min-height:76px}
 h1{font-size:21px;letter-spacing:.3px}header svg{width:44px;height:44px}header .flex{margin-left:auto}small,.muted{color:var(--muted);font-size:13px}b{font-weight:600}strong{font-weight:650}
 .tag{padding:4px 8px;color:#94531c;font-size:12px;background:#fff3de;border-radius:5px;white-space:nowrap}
+#monitor:not([hidden]){display:inline-flex;align-items:center;gap:8px;background:var(--teal);color:white;border-color:var(--teal);padding:7px 14px;font-weight:600}
+#monitor:hover{background:#005348}
+#monitor svg{width:18px;height:18px}
 main{display:grid;grid-template-columns:minmax(0,1fr) clamp(371px,31vw,470px);height:calc(100dvh - 79px);min-height:680px}
 .left{display:flex;flex-direction:column;min-width:0;min-height:0}
 #map{position:relative;overflow:hidden;background:#d9d9d7;flex:1;isolation:isolate}
@@ -54,10 +57,18 @@ td,th{padding:9px;border-bottom:1px solid var(--rule)}th{background:#f0f6f3;font
 #table{overflow-x:auto}.bubble{background:#e6f4ed;padding:5px 9px;border-radius:7px;color:#086254;font-size:12px}
 @media(max-width:1160px){#zones button{padding:8px}#zones strong{font-size:18px}#zones small{font-size:11px}#zones .id{display:none}#summary{padding:12px}aside{padding:15px}nav{left:10px;right:10px}.group button{padding:6px 8px}}
 @media(max-width:960px){main{display:block;height:auto}#map{flex:auto;height:clamp(390px,70vw,700px)}header{padding:11px 14px;gap:10px}header .tag{display:none}header svg{width:36px}h1{font-size:18px}aside{padding:22px;overflow:visible;border-top:1px solid var(--rule);display:grid;grid-template-columns:1fr 1fr;gap:22px}#zones .id{display:inline}#summary{padding:15px 18px}aside .sep{display:none}}
-@media(max-width:660px){header{flex-wrap:wrap;gap:5px 9px}header .flex{width:100%;margin:3px 0 0;gap:6px}header .flex button{flex:1;font-size:13px;padding:6px}#map{height:clamp(363px,92vw,485px)}aside{display:block;padding:16px}#summary{padding:12px}#summary>.row{flex-wrap:wrap;gap:5px}#zones{grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}#zones button{padding:6px 10px}#zones strong{font-size:17px}#zones .id{display:none}nav{top:10px;gap:2px;flex-wrap:wrap}.group button{padding:5px 7px;font-size:12px}.group{padding:3px;gap:1px}#pins button,#pins span{font-size:10px;padding:3px 5px}#zoom,#tip{bottom:9px}#tip{max-width:57%;left:9px;padding:6px 7px;font-size:11px}#zoom{right:9px}#zoom button{font-size:13px;min-width:22px;padding:3px 7px}#overall{font-size:13px}#overall b{font-size:14px}.label{font-size:12px}#target{font-size:13px}dialog{padding:16px}aside .sep{display:block}#detail h2{font-size:17px}}
+@media(max-width:660px){#map{height:clamp(363px,92vw,485px)}aside{display:block;padding:16px}#summary{padding:12px}#summary>.row{flex-wrap:wrap;gap:5px}#zones{grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}#zones button{padding:6px 10px}#zones strong{font-size:17px}#zones .id{display:none}nav{top:10px;gap:2px;flex-wrap:wrap}.group button{padding:5px 7px;font-size:12px}.group{padding:3px;gap:1px}#pins button,#pins span{font-size:10px;padding:3px 5px}#zoom,#tip{bottom:9px}#tip{max-width:57%;left:9px;padding:6px 7px;font-size:11px}#zoom{right:9px}#zoom button{font-size:13px;min-width:22px;padding:3px 7px}#overall{font-size:13px}#overall b{font-size:14px}.label{font-size:12px}#target{font-size:13px}dialog{padding:16px}aside .sep{display:block}#detail h2{font-size:17px}}
+@media(max-width:830px){#monitor .campus{display:none}#monitor:not([hidden]){gap:5px;padding:7px 10px}}
+@media(max-width:720px){header{flex-wrap:wrap;gap:5px 9px}header .flex{order:1;width:100%;margin:3px 0 0;gap:6px}header .flex button{flex:1;font-size:13px;padding:6px}#monitor{margin-left:auto}}
+@media(max-width:375px){header>svg{display:none}}
+@media(max-width:340px){#monitor svg{display:none}header small{font-size:12px}}
 </style>
-<header><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#086d60"/><path d="m8 17 16-8 16 8-16 8zM8 24l16 8 16-8M8 31l16 8 16-8" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg><div><h1>永联校区 · AI 摄像头选址</h1><small>南丰小学　/　四处选区 · 离线模拟</small></div><span class="tag">概念模型 · 待实测</span>
-<div class="flex"><button id="showReport">方案汇总</button><button id="how">分析依据</button><button id="download">导出明细 ↓</button></div></header>
+<header><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#086d60"/><path d="m8 17 16-8 16 8-16 8zM8 24l16 8 16-8M8 31l16 8 16-8" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg><div><h1>AI 摄像头选址</h1><small>南丰小学永联校区 · 离线模拟</small></div><span class="tag">概念模型 · 待实测</span>
+<div class="flex"><button id="showReport">方案汇总</button><button id="how">分析依据</button><button id="download">导出明细 ↓</button></div>
+<a id="monitor" href="/monitor/yonglian/index.html" aria-label="进入南丰小学永联校区监控大屏" hidden>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
+  <span><span class="campus">进入永联校区</span>监控大屏</span><span aria-hidden="true">→</span>
+</a></header>
 <main>
 <div class="left"><div id="map"><div id="drag"></div>
 <div id="sheet"><img alt="按公开影像复原的模拟校园" id="scene"><svg viewBox="0 0 1000 737" id="overlay"></svg><div id="pins"></div></div>
@@ -253,6 +264,23 @@ $('download').onclick=()=>{
  })))
  const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'})
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='永联校区_摄像头模拟分析_'+target()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
+}
+// 单独下载的离线沙盘不包含监控大屏。在线预览时，只在当前标签页记住选址方案。
+if(location.protocol==='http:'||location.protocol==='https:'){
+ const link=$('monitor'),savedPlan='yonglian.cameraPlan'
+ link.hidden=false
+ link.onclick=()=>{
+  try{sessionStorage.setItem(savedPlan,JSON.stringify({selected,active,key,mode,goal:$('target').value}))}catch{}
+ }
+ try{
+  const plan=JSON.parse(sessionStorage.getItem(savedPlan))
+  sessionStorage.removeItem(savedPlan)
+  if(plan&&Number.isInteger(plan.selected)&&zs[plan.selected]&&all.includes(plan.active)
+    &&['a','b','c'].includes(plan.key)&&[0,1,2].includes(plan.mode)
+    &&Array.from($('target').options).some(o=>o.value===plan.goal)){
+   selected=plan.selected;active=plan.active;key=plan.key;mode=plan.mode;$('target').value=plan.goal
+  }
+ }catch{}
 }
 fit();update()
 </script></html>
