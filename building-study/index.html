@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>教室与走廊 · 楼内监控选址</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header>
+    <a class="back" href="/camera-planning/index.html">← 校园选址</a>
+    <div class="brand">
+      <h1>楼内监控选址</h1>
+      <p>社区小学样例 · 与永联校区分开演示</p>
+    </div>
+    <div class="actions">
+      <a class="back" href="/yonglian/index.html">永联校区 3D</a><button id="method">模型与依据</button>
+      <button id="picture">导出选址图 ↓</button>
+      <button class="solid" id="models">下载 3D 模型 ↓</button>
+    </div>
+  </header>
+  <main>
+    <section class="left">
+      <nav aria-label="建筑视角">
+        <div class="group" id="views">
+          <button data-view="community">社区鸟瞰</button>
+          <button data-view="cut" aria-pressed="true">教室剖视</button>
+          <button data-view="plan">正俯视</button>
+          <button data-view="orbit">自由 3D</button>
+        </div>
+        <button id="turn" title="从走廊另一端看">↻ 反向看</button>
+      </nav>
+      <div id="viewport">
+        <div id="sheet">
+          <img id="photo" src="/building-study/cut.jpg" alt="两间教室与中间走廊的剖视图" draggable="false">
+          <canvas id="paint" width="1580" height="1201" aria-hidden="true"></canvas>
+        </div>
+        <div id="space" hidden></div>
+        <div id="labels"></div>
+        <div id="status" role="status" hidden></div>
+        <div class="legend" id="legend"><span>可见</span><span>双机重叠</span><span>未覆盖</span></div>
+        <div id="zoom">
+          <button aria-label="缩小" id="minus">−</button><button id="reset">复位</button><button aria-label="放大" id="plus">＋</button>
+        </div>
+      </div>
+      <div class="strip">
+        <div class="row"><h2 id="sceneTitle">教学区 A · 一层西段</h2><label><input id="coverage" type="checkbox" checked> 走廊覆盖</label></div>
+        <p id="hint">选择机位查看镜头，拖动平移，滚轮缩放。</p>
+        <div id="address"></div>
+      </div>
+    </section>
+    <aside>
+      <div class="row"><h2>走廊机位对比</h2><button class="help" id="criteria">如何计算？</button></div>
+      <p class="sub">只统计两间教室门外 11 米长的走廊</p>
+      <div id="plans" role="group" aria-label="机位方案"></div>
+      <div id="metrics" aria-live="polite"></div>
+      <div class="row"><h3>走廊覆盖分布</h3><small>西 → 东</small></div>
+      <canvas id="heat" width="110" height="30" role="img" aria-label="走廊平面覆盖分布"></canvas>
+      <p id="counts"></p>
+      <hr>
+      <div class="row"><h3>模拟镜头</h3><small>点击放大 ↗</small></div>
+      <div id="eyes"></div>
+      <p class="foot">镜头高 2.85 米，水平视角 94°，下倾约 21°。机位和教室门均为假设。现场需复核门洞、遮挡及教室隐私遮罩。</p>
+    </aside>
+  </main>
+  <dialog id="info">
+    <div class="row"><h2>模型与计算依据</h2><button data-close>关闭</button></div>
+    <h3>哪些来自下载的模型？</h3>
+    <p>采用 <a href="https://github.com/NatLabRockies/openstudio-standards/tree/83b1e64c6f130f02b48c8b3ad4eeb3eb4da41663/data/geometry" target="_blank" rel="noreferrer">OpenStudio(R) 公开模型库</a>中的小学和住宅楼。保留小学 25 个空间的楼面范围，选取第一教学区西侧两间 11 × 9 米的教室和 3 米宽的走廊。原走廊长 64 米，本次只核算西端 11 米。</p>
+    <p>社区道路、树木、小学和三栋住宅楼的位置、室内门洞、家具、颜色、门牌和机位均为演示设定。同一住宅楼原型放置了三次，中间层按相同格局重复一次。剖视图为看清室内降低了部分墙体。此处与南丰小学永联校区没有坐标对应关系。</p>
+    <h3>走廊覆盖率怎么算？</h3>
+    <p>在离地 1.2 米的水平面上，每隔 10 厘米取一个点。去掉两侧各 10 厘米的墙边和柜体占地。对每台相机逐点检查画幅，并在完整墙高的 Blender 场景中检查视线是否被挡住。两台摄像头都看见的点只算一次。图上把结果垂直投到地面。</p>
+    <p>这个比例只描述几何可见范围。教室内不计分，未测试夜间、动态人群、识别精度或真实设备。开门时镜头可能拍到教室内部，现场需单独检查并设置遮罩。</p>
+    <a href="/building-study/sources/LICENSE.md">查看原始模型许可</a>
+  </dialog>
+  <dialog id="downloads">
+    <div class="row"><h2>下载模型</h2><button data-close>关闭</button></div>
+    <p>Blender 文件包含场景与相机，GLB 文件适合在三维查看器中打开。</p>
+    <div class="files">
+      <a href="/building-study/interior.blend" download>教室与走廊 · Blender ↓</a>
+      <a href="/building-study/community.blend" download>社区与小学 · Blender ↓</a>
+      <a href="/building-study/interior.glb" download>教室剖视 · GLB ↓</a>
+    </div>
+    <h3>原始建筑模型</h3>
+    <p>以下为 OpenStudio(R) 能耗模型，扩展名 .osm，与街道地图文件格式不同。</p>
+    <div class="files">
+      <a href="/building-study/sources/ASHRAEPrimarySchool.osm" download>小学原始模型 ↓</a>
+      <a href="/building-study/sources/ASHRAEMidriseApartment.osm" download>住宅楼原始模型 ↓</a>
+      <a href="/building-study/sources/LICENSE.md" download>来源许可 ↓</a>
+    </div>
+  </dialog>
+  <dialog id="preview">
+    <div class="row"><h2 id="caption"></h2><button data-close>关闭</button></div>
+    <img id="large" alt="走廊模拟镜头">
+    <div class="row"><p>模拟视野 · 不含真实监控画面</p><a id="saveEye" download>下载图片 ↓</a></div>
+  </dialog>
+  <script type="module" src="./study.js"></script>
+</body>
+</html>

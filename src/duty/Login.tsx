@@ -27,6 +27,9 @@ export function Login({ onLogin }: { onLogin: (role: ViewRole) => void }) {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={submit}>
+        <a className="planning-back" href="/camera-planning/index.html">
+          <span aria-hidden="true">←</span> 返回选址
+        </a>
         <h1>校园安防实况</h1>
         <fieldset>
           <legend>身份</legend>

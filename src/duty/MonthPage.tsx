@@ -238,9 +238,9 @@ function HourTick({
   index = 0,
   points,
 }: {
-  x?: string | number
-  y?: string | number
-  payload?: { value?: string }
+  x?: number | string
+  y?: number | string
+  payload?: { value?: unknown }
   index?: number
   points: HourPoint[]
 }) {

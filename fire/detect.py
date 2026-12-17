@@ -49,6 +49,8 @@ class Finder:
         white = (r > 235) & (g > 200)
         warm = cv2.dilate((warm | (white & (cv2.dilate(warm.astype(np.uint8), np.ones((9, 9))) > 0))).astype(np.uint8), np.ones((5, 5)))
         grey = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+        if self.past and self.past[-1].shape != grey.shape:     # 摄像头中途改了画面大小，重新开始比
+            self.past.clear()
         self.past.append(grey)
         if len(self.past) < 3:
             return {"like": 0.0, "box": None, "score": None, "move": 0.0}

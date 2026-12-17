@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>永联校区 · 教学楼与内庭 | AI 安保监控覆盖选址</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <a href="/camera-planning/index.html" id="back"><svg viewBox="0 0 24 24"><path d="m12 5-7 7 7 7M5 12h15"/></svg>校园选址</a>
+  <div class="school"><h1>南丰小学<span> · </span>永联校区</h1><span>教学楼与内庭</span></div>
+  <div class="tools">
+    <button id="sources"><svg viewBox="0 0 24 24"><path d="M3 6h5l2-3h5l2 3h4v14H3z"/><circle cx="12" cy="13" r="4"/></svg>实拍与依据</button>
+    <button id="files" class="primary"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载模型</button>
+  </div>
+</header>
+<main>
+  <section class="viewer" aria-label="建筑视图">
+    <div id="stage">
+      <img id="photo" fetchpriority="high" src="/yonglian/hall.jpg" alt="教室外廊概念渲染图">
+      <div id="three" hidden></div>
+      <div class="overlay">
+        <div class="top">
+          <span id="tag"><i></i>概念复原 · 未实测</span>
+          <div class="modes" id="modes">
+            <button id="still" aria-pressed="true">效果图</button>
+            <button id="orbit" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>自由 3D</button>
+          </div>
+          <button id="leave" hidden>退出试拍</button>
+        </div>
+        <div class="caption">
+          <div><small id="number"></small><h2 id="title"></h2><p id="gesture"></p></div>
+          <div class="utilities">
+            <button id="resetView" hidden aria-label="复位视角" title="复位视角"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg></button>
+            <button id="save" aria-label="保存当前视图" title="保存当前视图"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></button>
+            <button id="expand" aria-label="放大查看" title="放大查看"><svg viewBox="0 0 24 24"><path d="M3 10V4h6m6 0h6v6m0 4v6h-6m-6 0H3v-6"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <div role="status" id="status" hidden></div>
+    </div>
+    <nav id="strip" aria-label="切换空间"></nav>
+  </section>
+  <aside>
+    <div id="tour">
+      <small class="eyebrow">空间导览</small>
+      <h2 id="placeName"></h2>
+      <p id="description"></p>
+      <div class="rule"></div>
+      <div class="row"><h3 id="diagramTitle">楼层示意</h3><span id="diagramNote">推测布局</span></div>
+      <div id="diagram"></div>
+      <div class="note"><span></span><div><h3 id="evidence"></h3><p id="detail"></p></div></div>
+      <button id="try" class="primary wide"><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zm12 4 6-3v8l-6-3"/></svg>模拟走廊摄像头</button>
+      <a class="link" href="/building-study/index.html">查看通用样例的覆盖分析 ↗</a>
+    </div>
+    <div id="controls" hidden>
+      <div class="row"><small class="eyebrow">走廊试拍</small><button id="resetParams">恢复初始值</button></div>
+      <h2>调整模拟镜头</h2>
+      <div id="mini"></div>
+      <div class="row directions"><button data-dir="-1">朝 201 方向</button><button data-dir="1">朝 202 方向</button></div>
+      <div id="params"></div>
+      <p class="warning"><span class="desktop">扇形只表示镜头朝向。</span>画面已遮住教室侧窗，现场仍需核对窗门和隐私遮挡。尺寸未实测，不用于施工。</p>
+    </div>
+  </aside>
+</main>
+<dialog id="references">
+  <form method="dialog"><button aria-label="关闭">×</button></form>
+  <small class="eyebrow">参考资料</small>
+  <h2>哪些细节有实拍依据？</h2>
+  <div class="references">
+    <div>
+      <a href="/campus/yonglian-plan.jpg" target="_blank" rel="noopener"><img src="/campus/yonglian-plan.jpg" alt="项目已有的校园总平示意图，点开查看大图"></a>
+      <p>项目总平图 · 点击查看原图</p>
+      <p>参照图中 4 号圆顶与 5 至 8 号建筑的相对位置。仅对一段走廊和两间教室做了室内建模，其余楼栋主要展示外形。</p>
+    </div>
+    <div>
+      <a href="https://www.yong-lian.cn/index.php?c=show&amp;id=2344" target="_blank" rel="noopener noreferrer">2019 · 永联村官网 · 廊架与操场 ↗</a>
+      <p>在「秋天很好，健儿在场」一节，能看到深色柱架、绿藤、长凳和铺地。照片没有标出廊架的位置。</p>
+      <a href="https://www.yong-lian.cn/index.php?c=show&amp;id=3827" target="_blank" rel="noopener noreferrer">2020 · 永联校区乐团实拍 ↗</a>
+      <p>永联村官网转载的报道中，图注写明乐团所属校区。拍摄范围有限，无法据此确定普通教室的内装。</p>
+      <a href="https://www.zjg.gov.cn/zjg/zjgxmzs/202411/f61be19be5d6425983fe1e9771e3dfc4.shtml" target="_blank" rel="noopener noreferrer">2024 · 张家港市政府 · 教育设施提升 ↗</a>
+      <p>项目文字提到永联校区连廊。页面涉及多所学校，配图没有作为本校教室的依据。</p>
+    </div>
+  </div>
+  <p class="warning">楼层、门牌、开窗、家具、立柱间距和材料均为建模假设。图中不含真实监控数据。</p>
+</dialog>
+<dialog id="downloads">
+  <form method="dialog"><button aria-label="关闭">×</button></form>
+  <small class="eyebrow">概念复原</small><h2>下载教学楼模型</h2>
+  <a class="file" href="/yonglian/yonglian.blend" download><b>Blender 工程</b><span>材质、灯光与相机 · BLEND ↓</span></a>
+  <a class="file" href="/yonglian/yonglian.glb" download><b>通用 3D 模型</b><span>简化材质 · GLB ↓</span></a>
+  <p>适合讨论空间和试拍视角，现场尺寸有待校准。</p>
+</dialog>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

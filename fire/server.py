@@ -1,9 +1,11 @@
-"""火情识别：每路每秒看 2 张，算出把握和级别，网页上能看到每一步。
+"""火情识别：每路每秒看 1 张，算出把握和级别，网页上能看到每一步。
 
 运行：python3 fire/server.py    只给这台电脑自己看。要准备什么见 README。
-火情模型一直盯着，看图模型隔几秒复核一次，两个都说有才到一级。这里只显示"该通知谁"，不真的发消息。
+两道网关：画面没变化就停在网关一；有变化才让火情模型认，可疑的再交给看图模型复核。两个都说有才到一级。
+这里只显示"该通知谁"，不真的发消息。
 """
 import argparse, base64, importlib.util, json, queue, sys, threading, time
+from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -15,19 +17,21 @@ import cv2
 import numpy as np
 from confidence import Confidence
 from detect import Finder, Model
+from gate import Gate
 from second import Line, Second, mix
 
 spec = importlib.util.spec_from_file_location("live_server", LIVE / "server.py")   # 拉画面、断线重连用直播页那一套
 live_server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live_server)
 
-EVERY = .5                  # 每路隔几秒看一张
+EVERY = 1                   # 每路隔几秒看一张
+RECENT = 20                 # 另外留着最近 2 秒的小图，冒出亮光时回看。只在内存里，不存盘
 WHO = {3: ["门卫室"], 2: ["门卫室", "当班保安", "值班教师"], 1: ["门卫室", "当班保安", "值班教师", "学校安全负责人"]}
 DEMO = [
     {"id": "lobby", "name": "楼道起火", "note": "公开的真实监控", "url": str(ROOT.parent / "public/footage/lobby-fire.gif")},
     {"id": "grow", "name": "走廊起火，从小变大", "note": "真火苗贴到画的走廊里", "url": str(ROOT / "demo/grow.mp4")},
     {"id": "day", "name": "红旗、橙色衣服", "note": "画的，没有火", "url": str(ROOT / "demo/day.mp4")},
-    {"id": "night", "name": "夜里的车灯、警灯", "note": "画的，没有火", "url": str(ROOT / "demo/night.mp4")},
+    {"id": "lamp", "name": "夜里亮红灯、车灯扫过", "note": "画的，没有火", "url": str(ROOT / "demo/lamp.mp4")},
 ]
 
 
@@ -39,12 +43,34 @@ def place(box):
     return "画面正中" if side == high == "中" else f"画面{side}{'侧' if high == '中' else high}" if side != "中" else f"画面{high}方"
 
 
+class Camera(live_server.Camera):
+    """和直播页一样拉画面，多留最近 2 秒。"""
+
+    def __init__(self, conf):
+        self.ring, self.newest, self.wide = deque(maxlen=RECENT), None, 0
+        super().__init__(conf)
+
+    @property
+    def frame(self):
+        return self.newest
+
+    @frame.setter
+    def frame(self, value):
+        self.newest = value
+        if value:
+            self.ring.append(value[1])
+
+    def recent(self):
+        size = cv2.IMREAD_REDUCED_COLOR_2 if self.wide >= 640 else cv2.IMREAD_COLOR     # 只比形状，小一半就够，快很多
+        return [cv2.imdecode(np.frombuffer(j, np.uint8), size) for j in list(self.ring)]
+
+
 class Watch:
     def __init__(self, conf, model, test):
         self.id, self.name, self.note, self.test = conf["id"], conf["name"], conf.get("note", ""), test
-        self.cam = live_server.Camera(conf)
+        self.cam = Camera(conf)
         self.finder, self.sure, self.last, self.count, self.event = Finder(model), Confidence("fire"), None, 0, None
-        self.second, self.line = Second(), None
+        self.gate, self.second, self.line = Gate(), Second(), None
         self.lock = threading.Lock()
 
     def look(self):
@@ -59,20 +85,35 @@ class Watch:
                 return {**base, "confidence": round(self.sure.value), "level": self.sure.level, "who": WHO.get(self.sure.level, [])}
         self.cam.frame = None
         img = cv2.imdecode(np.frombuffer(frame[1], np.uint8), cv2.IMREAD_COLOR)
+        self.cam.wide = img.shape[1]
         start = time.time()
-        r = self.finder.look(img)
-        took = round((time.time() - start) * 1000)
-        on, said = bool(self.line and self.line.on), self.second.now()
-        r["like"] = round(mix(r["like"], r["score"], said, self.second.row, on, self.sure.value), 2)
-        self.second.show(img, (r["like"] > .5 or self.sure.level is not None) and self.sure.level != 1)
+        r = self.judge(img, self.cam.recent, t, bool(self.line and self.line.on))
+        took, said = round((time.time() - start) * 1000), self.second.now()
         with self.lock:
             level = self.sure.see(r["like"], seconds)
             self.note_event(level, r, t)
-            out = {**base, **r, "ms": took, "check": {"on": on, "fire": said, "ago": round(time.time() - self.second.at) if said is not None else None, "ms": self.second.ms}, "confidence": round(self.sure.value), "level": level, "who": WHO.get(level, []), "event": self.event}
+            out = {**base, **r, "ms": took, "check": {"on": bool(self.line and self.line.on), "fire": said, "ago": round(time.time() - self.second.at) if said is not None else None, "ms": self.second.ms}, "count": {"seen": self.gate.seen, "passed": self.gate.passed, "asked": self.second.times}, "confidence": round(self.sure.value), "level": level, "who": WHO.get(level, []), "event": self.event}
         if self.test:                                       # 只有演示视频才给图；真摄像头永远不给
             small = cv2.resize(img, (560, round(img.shape[0] * 560 / img.shape[1])))
             out["picture"] = "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", small, [1, 70])[1]).decode()
         return out
+
+    def judge(self, img, recent, t, on):
+        """两道网关都在这里。返回 like 有多像、gate 网关一怎么说，还有火在哪。"""
+        gate, level = self.gate.see(img, recent, t), self.sure.level
+        said = self.second.now(t)
+        nothing = {"like": 0.0, "box": None, "score": None, "move": 0.0, "gate": gate}
+        if gate == "still":                                 # 没变化，两个模型都不跑
+            if level is None:
+                self.second.skip()
+            else:
+                self.second.show(img, None, level != 1)     # 正在报警的还要看着
+            return {**nothing, "like": round(mix(0.0, None, said, self.second.yes(t), on, self.sure.value), 2)}
+        r = nothing if gate == "light" else {**self.finder.look(img), "gate": gate}
+        wild = gate == "wild"
+        r["like"] = round(mix(r["like"], r["score"], said, self.second.yes(t), on, self.sure.value, wild), 2)
+        self.second.show(img, self.gate.before() if wild else None, level != 1 and (wild or r["like"] > .5 or level is not None))
+        return r
 
     def note_event(self, level, r, t):
         """按需求框架第五节的格式记这一件事。"""

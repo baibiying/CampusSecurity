@@ -27,6 +27,7 @@ button:focus-visible { outline: 3px solid var(--on) !important; outline-offset: 
 .steps li { counter-increment: n; padding: 12px 12px 0 0; }
 .steps h2::before { content: counter(n) "  "; }
 .steps p { font-size: 16px; font-weight: 600; line-height: 1.35; min-height: 2.7em; padding-top: 2px; }
+.count { color: var(--soft); font-size: 14px; padding-top: 10px; font-variant-numeric: tabular-nums; }
 .score { display: flex; align-items: center; gap: 18px; color: var(--tone); }
 #value { font-size: 88px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 1.7em; }
 #level { font-size: 24px; } #say { color: var(--ink); }

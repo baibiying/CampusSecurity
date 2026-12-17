@@ -343,13 +343,16 @@ export function DutyApp() {
     <div className={`duty ${filmOpen ? '' : 'film-shut'} ${view === 'month' ? 'show-month' : ''}`}>
       <header className="duty-top">
         <div className="duty-lead">
+          <a className="planning-back" href="/camera-planning/index.html">
+            <span aria-hidden="true">←</span> 返回选址
+          </a>
           <div className="duty-title">
             <strong>校园安防实况</strong>
-            <span>南丰小学永联校区 · 监控画面实时接入</span>
+            <span>南丰小学永联校区 · 监控演示</span>
           </div>
         </div>
         <div className="duty-rest">
-        <div className="kind-picks">
+        <div className="kind-picks" role="group" aria-label="模拟识别事件">
           <span>模拟识别事件</span>
           {eventKinds.map((item) => {
             const open = draft?.kind === item.kind && draft.guard === item.guard

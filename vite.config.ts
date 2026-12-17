@@ -16,4 +16,7 @@ export default defineConfig({
   plugins: [react()],
   server: { proxy },
   preview: { proxy },
+  build: {
+    rolldownOptions: { input: ['index.html', 'monitor/yonglian/index.html', 'building-study/index.html', 'yonglian/index.html'] },
+  },
 })

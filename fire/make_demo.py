@@ -55,18 +55,23 @@ def day(t, _):
     return img
 
 
-def night(t, _):
-    img = room(True)
-    for d in (0, 90):
-        cv2.circle(img, (int(50 + t * 80) % 760 + d - 60, 430), 34, (190, 240, 255), -1)
-    cv2.rectangle(img, (330, 250), (400, 280), (30, 30, 255) if int(t * 3.3) % 2 else (255, 60, 30), -1)
-    return cv2.GaussianBlur(img, (31, 31), 0)
+def lamp(t, _):
+    """夜里：第 8 秒红灯亮起，第 18 秒开始一闪一闪，第 28 秒车灯扫过。灯照到哪，哪里就变红。"""
+    img, yy, xx = room().astype(np.float32), *np.mgrid[0:H, 0:W]
+    light = np.full((H, W, 3), .25, np.float32)
+    if 8 <= t < 18 or 18 <= t < 28 and int(t * 2) % 2 == 0:
+        far = ((xx - 360) ** 2 + (yy - 60) ** 2) / W ** 2
+        light += (.12 / (far + .12))[..., None] * np.array([.08, .12, 1.0]) * 1.1
+    if 28 <= t < 34:
+        far = ((xx - (t - 28) / 6 * W) ** 2 + (yy - 430) ** 2) / W ** 2
+        light += (.006 / (far + .006))[..., None] * np.array([.9, .97, 1.0]) * 2
+    return np.clip(img * light, 0, 255).astype(np.uint8)
 
 
 def build():
     (ROOT / "demo").mkdir(exist_ok=True)
     flames, rng = clip(), np.random.default_rng(2)
-    for name, draw, seconds in (("grow", grow, 45), ("day", day, 20), ("night", night, 20)):
+    for name, draw, seconds in (("grow", grow, 45), ("day", day, 20), ("lamp", lamp, 40)):
         path = ROOT / "demo" / f"{name}.mp4"
         if path.exists():
             continue
