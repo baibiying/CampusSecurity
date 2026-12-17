@@ -144,7 +144,7 @@ npm run dev
 
 - **主栈**：Vite 8、React 19、TypeScript、Recharts、高德瓦片
 - **辅助**：Python（火情 ONNX 检测）、静态 HTML（选址沙盘 / 火柴人）
-- **文档**：需求框架与模块进度见 [docs/需求框架.md](docs/需求框架.md)；细节与演示对照见 [docs/需求文档.md](docs/需求文档.md)
+- **文档**：需求框架见 [docs/需求框架.md](docs/需求框架.md)；四类预警技术栈见 [docs/技术栈介绍.md](docs/技术栈介绍.md)；细节与演示对照见 [docs/需求文档.md](docs/需求文档.md)
 - **代码仓库**：https://github.com/baibiying/CampusSecurity
 
 仓库公开，请勿提交真实监控画面、学生与保安真实信息、设备账号密码。
