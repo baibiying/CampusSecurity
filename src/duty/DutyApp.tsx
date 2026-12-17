@@ -37,6 +37,7 @@ export function DutyApp() {
   const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
   const [feedId, setFeedId] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -93,6 +94,32 @@ export function DutyApp() {
           <strong>校园安防实况</strong>
           <span>南丰小学永联校区 · 监控画面实时接入</span>
         </div>
+        <div className="kind-picks">
+          <span>模拟识别事件</span>
+          {eventKinds.map((item) => {
+            const open = draft?.kind === item.kind && draft.guard === item.guard
+            const live = armed.some((watch) => watch.kind === item.kind && watch.guard === item.guard)
+            return (
+              <button
+                key={item.label}
+                type="button"
+                className={open ? 'on' : live ? 'live' : ''}
+                aria-label={item.label}
+                aria-expanded={open}
+                title={item.label}
+                onClick={() =>
+                  setDraft((current) =>
+                    current && current.kind === item.kind && current.guard === item.guard
+                      ? null
+                      : { kind: item.kind, guard: item.guard, placeId: null },
+                  )
+                }
+              >
+                <EventGlyph kind={item.kind} guard={item.guard} />
+              </button>
+            )
+          })}
+        </div>
         <div className="duty-stats">
           <b>{campusCameras.length}</b> 路在传
           <b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件
@@ -106,66 +133,55 @@ export function DutyApp() {
             校园概况
           </button>
         </div>
+        {draft ? (
+          <div className="sim-picker">
+            <p>先选地点，再选东、南、西、北。这一路已经是这件事时，再点一次就结束。</p>
+            <div className="place-picks">
+              {campusPlaces.map((place) => {
+                const cameras = campusCameras.filter((camera) => camera.placeId === place.id)
+                const live = cameras.some((camera) => {
+                  const watch = armed.find((item) => item.cameraId === camera.id)
+                  return watch?.kind === draft.kind && watch.guard === draft.guard
+                })
+                return (
+                  <button
+                    key={place.id}
+                    type="button"
+                    className={`${draft.placeId === place.id ? 'picked' : ''} ${live ? 'live' : ''}`}
+                    onClick={() => setDraft({ ...draft, placeId: place.id })}
+                  >
+                    {place.name}
+                  </button>
+                )
+              })}
+            </div>
+            {draft.placeId ? (
+              <div className="facing-picks">
+                {campusCameras
+                  .filter((camera) => camera.placeId === draft.placeId)
+                  .map((camera) => {
+                    const watch = armed.find((item) => item.cameraId === camera.id)
+                    const on = watch?.kind === draft.kind && watch.guard === draft.guard
+                    const label = eventKinds.find((item) => item.kind === draft.kind && item.guard === draft.guard)?.label
+                    return (
+                      <button
+                        key={camera.id}
+                        type="button"
+                        className={on ? 'on' : ''}
+                        aria-label={on ? `结束 · ${camera.name}${label}` : `${camera.name}${label}`}
+                        onClick={() => toggle(camera.id, draft.kind, draft.guard)}
+                      >
+                        {facingLabel(camera.facing)}
+                      </button>
+                    )
+                  })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       <div className="duty-body">
-        <aside className="sim">
-          <h3>监控接入</h3>
-          <p>
-            每个地点有东、南、西、北四路摄像头，画面一直在进。识别算法还没接。先点朝向，再点事件图标，地图上这一路的位置就会出现这件事。再点一次同一个图标就结束。
-          </p>
-          {campusPlaces.map((place, index) => {
-            const cameras = campusCameras.filter((camera) => camera.placeId === place.id)
-            const camera =
-              cameras.find((item) => item.id === selectedCam) ??
-              cameras.find((item) => armed.some((watch) => watch.cameraId === item.id)) ??
-              cameras[0]
-            const watch = armed.find((item) => item.cameraId === camera.id)
-            const live = cameras.some((item) => armed.some((itemWatch) => itemWatch.cameraId === item.id))
-            return (
-              <div key={place.id} className={`cam-row ${live ? 'live' : ''} ${camera.id === selectedCam ? 'picked' : ''}`}>
-                <button type="button" className="place" onClick={() => setSelectedCam(camera.id)}>
-                  <i>{index + 1}</i>
-                  {place.name}
-                </button>
-                <div className="facing-picks">
-                  {cameras.map((item) => {
-                    const itemWatch = armed.find((itemWatch) => itemWatch.cameraId === item.id)
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`${item.id === camera.id ? 'picked' : ''} ${itemWatch ? 'live' : ''}`}
-                        aria-label={`${place.name}${facingLabel(item.facing)}`}
-                        onClick={() => setSelectedCam(item.id)}
-                      >
-                        {facingLabel(item.facing)}
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="kind-picks">
-                  {eventKinds.map((item) => {
-                    const on = watch?.kind === item.kind && watch.guard === item.guard
-                    return (
-                      <button
-                        key={item.label}
-                        type="button"
-                        className={on ? 'on' : ''}
-                        aria-label={on ? `结束 · ${camera.name}${item.label}` : `${camera.name}${item.label}`}
-                        title={on ? `结束${item.label}` : item.label}
-                        onClick={() => toggle(camera.id, item.kind, item.guard)}
-                      >
-                        <EventGlyph kind={item.kind} guard={item.guard} />
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )
-          })}
-        </aside>
-
         <section className="stage">
           <RealMap
             cameras={campusCameras}
