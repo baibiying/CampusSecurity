@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  camerasOf,
-  communityLandmarks,
+  campusFacts,
   defaultRules,
-  mapView,
   ruleLabel,
-  scenesOf,
+  schoolCameras,
+  schoolScenes,
+  schoolView,
   staff,
   type CameraDef,
-  type DeskId,
   type Rules,
   type SceneDef,
 } from './model'
@@ -40,31 +39,36 @@ const RULE_STORE = 'yonglian-duty-rules'
 function loadRules(): Rules {
   try {
     const raw = localStorage.getItem(RULE_STORE)
-    return raw ? { ...defaultRules, ...JSON.parse(raw) } : defaultRules
+    if (!raw) return defaultRules
+    const saved = JSON.parse(raw) as Partial<Rules>
+    return {
+      away: saved.away ?? defaultRules.away,
+      phone: saved.phone ?? defaultRules.phone,
+      missing: saved.missing ?? defaultRules.missing,
+    }
   } catch {
     return defaultRules
   }
 }
 
 export function DutyApp() {
-  const [desk, setDesk] = useState<DeskId>('community')
   const [rules, setRules] = useState<Rules>(loadRules)
   const [shiftMin, setShiftMin] = useState(13)
-  const [ignored, setIgnored] = useState({ community: 3, school: 1 })
-  const [tasks, setTasks] = useState<Record<DeskId, Task[]>>({ community: [], school: [] })
+  const [ignored, setIgnored] = useState(1)
+  const [tasks, setTasks] = useState<Task[]>([])
   const [watch, setWatch] = useState<Watch | null>(null)
-  const [selectedCam, setSelectedCam] = useState('c3')
-  const [panel, setPanel] = useState<null | 'rules' | 'handover' | 'need'>(null)
-  const [assignee, setAssignee] = useState(staff[0].name)
+  const [selectedCam, setSelectedCam] = useState('g1')
+  const [panel, setPanel] = useState<null | 'campus' | 'rules' | 'handover' | 'need'>(null)
+  const [assignee, setAssignee] = useState(staff.find((person) => person.id === 's5')?.name ?? staff[0].name)
   const [stall, setStall] = useState(false)
   const [needText, setNeedText] = useState('')
   const [needs, setNeeds] = useState<string[]>([])
   const finished = useRef(new Set<string>())
 
-  const cameras = camerasOf(desk)
-  const scenes = scenesOf(desk)
+  const cameras = schoolCameras
+  const scenes = schoolScenes
   const scene = scenes.find((s) => s.id === watch?.sceneId) ?? null
-  const openTasks = tasks[desk].filter((t) => t.status !== '已处理')
+  const openTasks = tasks.filter((t) => t.status !== '已处理')
   const activeCamera =
     cameras.find((c) => c.id === (scene?.cameraId ?? selectedCam)) ?? cameras[0]
 
@@ -86,40 +90,32 @@ export function DutyApp() {
 
   useEffect(() => {
     if (!watch || watch.phase !== 'watching') return
-    const currentScene = [...scenesOf('community'), ...scenesOf('school')].find(
-      (s) => s.id === watch.sceneId,
-    )
+    const currentScene = schoolScenes.find((s) => s.id === watch.sceneId)
     if (!currentScene) return
     const limit = currentScene.shouldAlert ? rules[currentScene.ruleKey] : currentScene.wait
     if (watch.elapsed < limit || finished.current.has(watch.token)) return
     finished.current.add(watch.token)
-    const deskOf: DeskId = scenesOf('community').some((s) => s.id === currentScene.id)
-      ? 'community'
-      : 'school'
     if (currentScene.shouldAlert) {
-      setTasks((prev) => ({
+      setTasks((prev) => [
+        {
+          id: `T${watch.token}`,
+          sceneId: currentScene.id,
+          cameraId: currentScene.cameraId,
+          title: currentScene.taskTitle,
+          detail: currentScene.taskDetail,
+          status: '待处理',
+          assignee: '',
+          at: 0,
+          note: '',
+        },
         ...prev,
-        [deskOf]: [
-          {
-            id: `T${watch.token}`,
-            sceneId: currentScene.id,
-            cameraId: currentScene.cameraId,
-            title: currentScene.taskTitle,
-            detail: currentScene.taskDetail,
-            status: '待处理',
-            assignee: '',
-            at: 0,
-            note: '',
-          },
-          ...prev[deskOf],
-        ],
-      }))
+      ])
       setWatch((current) =>
         current?.token === watch.token ? { ...current, phase: 'alerted' } : current,
       )
       return
     }
-    setIgnored((prev) => ({ ...prev, [deskOf]: prev[deskOf] + 1 }))
+    setIgnored((count) => count + 1)
     setWatch((current) =>
       current?.token === watch.token ? { ...current, phase: 'ignored' } : current,
     )
@@ -128,17 +124,16 @@ export function DutyApp() {
   useEffect(() => {
     if (!stall) return
     const timer = window.setInterval(() => {
-      setTasks((prev) => ({
-        ...prev,
-        [desk]: prev[desk].map((t) =>
+      setTasks((prev) =>
+        prev.map((t) =>
           t.status === '已派单' && !t.note.includes('还没人到')
             ? { ...t, note: `已派给${t.assignee}，超时还没人到，已提醒主管蒋涛` }
             : t,
         ),
-      }))
+      )
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [stall, desk])
+  }, [stall])
 
   const groups = useMemo(() => {
     const map = new Map<string, SceneDef[]>()
@@ -155,28 +150,19 @@ export function DutyApp() {
   }
 
   const dispatch = (id: string) => {
-    setTasks((prev) => ({
-      ...prev,
-      [desk]: prev[desk].map((t) =>
-        t.id === id ? { ...t, status: '已派单', assignee, at: shiftMin } : t,
-      ),
-    }))
+    setTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, status: '已派单', assignee, at: shiftMin } : t)),
+    )
   }
 
   const finish = (id: string) => {
-    setTasks((prev) => ({
-      ...prev,
-      [desk]: prev[desk].map((t) =>
-        t.id === id ? { ...t, status: '已处理', note: t.note || '现场已处理' } : t,
-      ),
-    }))
+    setTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, status: '已处理', note: t.note || '现场已处理' } : t)),
+    )
   }
 
   const handover = () => {
-    setTasks((prev) => ({
-      ...prev,
-      [desk]: prev[desk].filter((t) => t.status !== '已处理'),
-    }))
+    setTasks((prev) => prev.filter((t) => t.status !== '已处理'))
     setShiftMin(0)
     setPanel(null)
   }
@@ -188,40 +174,19 @@ export function DutyApp() {
     <div className="duty">
       <header className="duty-top">
         <div className="duty-title">
-          <strong>社区监控值班台</strong>
-          <span>永联小镇 · 接现有摄像头</span>
-        </div>
-        <div className="desk-switch">
-          <button
-            type="button"
-            className={desk === 'community' ? 'on' : ''}
-            onClick={() => {
-              setDesk('community')
-              setSelectedCam('c3')
-              setWatch(null)
-            }}
-          >
-            小区文明巡查
-          </button>
-          <button
-            type="button"
-            className={desk === 'school' ? 'on' : ''}
-            onClick={() => {
-              setDesk('school')
-              setSelectedCam('g1')
-              setWatch(null)
-            }}
-          >
-            校门保安在岗
-          </button>
+          <strong>校门保安值班台</strong>
+          <span>南丰小学永联校区 · 接现有摄像头</span>
         </div>
         <div className="duty-stats">
           <b>{cameras.length}</b> 路在看
           <b className={openTasks.length ? 'hot' : ''}>{openTasks.length}</b> 件要你处理
-          <b>{ignored[desk]}</b> 次路过，没打扰你
+          <b>{ignored}</b> 次路过，没打扰你
           <span>已值班 {shiftMin} 分钟</span>
         </div>
         <div className="duty-actions">
+          <button type="button" onClick={() => setPanel('campus')}>
+            校园概况
+          </button>
           <button type="button" onClick={() => setPanel('handover')}>
             交接班
           </button>
@@ -266,10 +231,10 @@ export function DutyApp() {
         <section className="stage">
           <RealMap
             cameras={cameras}
-            landmarks={desk === 'community' ? communityLandmarks : []}
+            landmarks={[]}
             activeId={activeCamera.id}
             alertIds={openTasks.map((t) => t.cameraId)}
-            view={mapView[desk]}
+            view={schoolView}
             onPick={(id) => {
               setSelectedCam(id)
               setWatch(null)
@@ -384,7 +349,28 @@ export function DutyApp() {
 
       {panel ? (
         <div className="mask" onClick={() => setPanel(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className={`dialog ${panel === 'campus' ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()}>
+            {panel === 'campus' ? (
+              <>
+                <h3>南丰小学永联校区</h3>
+                <p>张家港市南丰镇永联路 288 号。2014 年秋新校舍启用，由南丰镇和永联村共同建设。</p>
+                <div className="campus-grid">
+                  {campusFacts.map((item) => (
+                    <div key={item.label}>
+                      <b>{item.value}</b>
+                      <span>{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <p>
+                  学生都来自农村，约四分之三是来自全国 21 个省区市的新市民子女。校园有 300
+                  米跑道运动场，以及体育馆、图书馆、科技馆、交通安全教育馆和永联教育形象馆。
+                </p>
+                <p className="campus-note">
+                  学生人数为 2015 年公开报道；建筑面积、班级和教室是新校落成时的公开数字。
+                </p>
+              </>
+            ) : null}
             {panel === 'rules' ? (
               <>
                 <h3>怎么判断该不该叫你</h3>
@@ -397,7 +383,7 @@ export function DutyApp() {
                     <input
                       type="range"
                       min={1}
-                      max={key === 'stack' || key === 'missing' ? 15 : 8}
+                      max={key === 'missing' ? 15 : 8}
                       value={rules[key]}
                       onChange={(e) =>
                         setRules((prev) => ({ ...prev, [key]: Number(e.target.value) }))
@@ -410,7 +396,7 @@ export function DutyApp() {
             {panel === 'handover' ? (
               <>
                 <h3>交接班</h3>
-                <p>本班已值班 {shiftMin} 分钟，放过 {ignored[desk]} 件不该报的，还剩 {openTasks.length} 件没处理完。</p>
+                <p>本班已值班 {shiftMin} 分钟，放过 {ignored} 件不该报的，还剩 {openTasks.length} 件没处理完。</p>
                 <p>交接后，已处理的单清掉，没处理完的留给下一班。</p>
                 <button type="button" className="solid" onClick={handover}>
                   交给下一班
@@ -424,7 +410,7 @@ export function DutyApp() {
                 <textarea
                   rows={4}
                   value={needText}
-                  placeholder="例如：美食街只在 11 点到 13 点才算乱停"
+                  placeholder="例如：放学时段离岗超过 1 分钟就报"
                   onChange={(e) => setNeedText(e.target.value)}
                 />
                 <button
@@ -473,18 +459,10 @@ function ScenePicture({
         {camera.name}
         {mini ? '' : ' · 模拟画面'}
       </i>
-      {camera.scene === 'hall' || camera.scene === 'post' ? <span className="floor" /> : null}
-      {camera.scene === 'road' || camera.scene === 'gate' ? <span className="lane" /> : null}
-      {show && scene.ruleKey === 'stack' && scene.shouldAlert ? <span className="box" /> : null}
-      {show && scene.ruleKey === 'park' ? <span className={`car ${scene.shouldAlert ? 'stop' : 'move'}`} /> : null}
-      {show && scene.ruleKey === 'ad' ? <span className="poster" /> : null}
-      {show && (scene.ruleKey === 'stranger' || scene.id === 'known') ? (
-        <span className={`car ${scene.shouldAlert ? 'stop' : 'move'}`} />
-      ) : null}
-      {show && (scene.ruleKey === 'phone' || scene.ruleKey === 'away' || scene.id === 'stand' || scene.id === 'glance') ? (
+      <span className="floor" />
+      {show ? (
         <span className={`person ${scene.shouldAlert && phase !== 'idle' ? scene.ruleKey : 'ok'}`} />
       ) : null}
-      {show && scene.id === 'walk' ? <span className="person ok" /> : null}
       {show && scene.shouldAlert && phase === 'alerted' ? <b className="flag">要处理</b> : null}
     </div>
   )

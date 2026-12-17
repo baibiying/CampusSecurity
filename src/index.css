@@ -80,6 +80,7 @@ button { cursor: pointer; }
   background: #e6e2d8;
   cursor: grab;
   touch-action: none;
+  isolation: isolate;
 }
 .tile {
   position: absolute;
@@ -311,6 +312,7 @@ button { cursor: pointer; }
 .mask {
   position: fixed;
   inset: 0;
+  z-index: 20;
   background: rgba(20, 30, 24, .35);
   display: grid;
   place-items: center;
@@ -322,8 +324,23 @@ button { cursor: pointer; }
   border-radius: 14px;
   padding: 16px;
 }
+.dialog.wide { width: min(640px, 100%); }
 .dialog h3 { margin: 0 0 8px; }
 .dialog p, .dialog li { color: #3d4f45; font-size: 14px; line-height: 1.55; }
+.campus-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.campus-grid div {
+  background: #f4f7f4;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.campus-grid b { display: block; font-size: 18px; }
+.campus-grid span { color: #6d7d74; font-size: 12px; }
+.campus-note { color: #6d7d74 !important; font-size: 12px !important; }
 .rule { display: block; margin: 10px 0; font-size: 13px; }
 .rule input, .dialog .solid { margin-top: 6px; }
 .close-dialog { margin-top: 10px; background: #eef4ef !important; color: #1c2b24 !important; }
@@ -332,5 +349,6 @@ button { cursor: pointer; }
   .duty { grid-template-rows: auto auto 1fr 132px; height: auto; min-height: 100%; }
   .duty-top, .duty-body { display: flex; flex-direction: column; }
   .duty-stats { margin-left: 0; flex-wrap: wrap; }
+  .campus-grid { grid-template-columns: repeat(2, 1fr); }
   .stage { height: 520px; }
 }

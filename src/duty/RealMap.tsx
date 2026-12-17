@@ -150,7 +150,7 @@ export function RealMap({
           −
         </button>
       </div>
-      <div className="map-credit">园区卫星图 · 可看到社区建筑 · 底图：高德地图</div>
+      <div className="map-credit">南丰小学永联校区卫星图 · 底图：高德地图</div>
     </div>
   )
 }
