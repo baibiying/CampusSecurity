@@ -36,6 +36,7 @@ LEVEL_TEXT = {
     "heavy": "重度人员密集",
 }
 LEVEL_BRIEF = {"none": "正常", "light": "轻度", "medium": "中度", "heavy": "重度"}
+LEVEL_SHORT = {"none": "正常", "light": "轻", "medium": "中", "heavy": "重"}
 
 DEFAULT_CROWDING: dict = {
     "close_distance_m": 0.6,      # 两人间距 <= 该值（米）视为“过近”
@@ -236,9 +237,10 @@ def compute_crowding(persons: list[dict], crowding: dict | None = None,
 
     n = len(persons)
     base = {
-        "count": n, "close_persons": 0, "close_pairs": [], "close_ratio": 0.0,
+        "count": n, "close_persons": 0, "close_pairs": [], "nn_pairs": [], "close_ratio": 0.0,
         "max_cluster": 0, "clusters": [], "peak_local_density": 0.0,
         "mean_local_density": 0.0, "median_nn_m": None, "min_nn_m": None,
+        "spread_m": 0.0,
         "confidence": 0.0,
         "scores": {"gate": 0.0, "close": 0.0, "ratio": 0.0, "cluster": 0.0, "density": 0.0},
         "level": "none",
@@ -312,6 +314,32 @@ def compute_crowding(persons: list[dict], crowding: dict | None = None,
     nn = dist.min(axis=1)
     median_nn = float(np.median(nn))
     min_nn = float(nn.min())
+    # 最近邻连线（画面上展示“每个人离最近的人有多远”，未过近的也要画）
+    nn_pairs_set: set[tuple[int, int]] = set()
+    for i in range(n):
+        j = int(np.argmin(dist[i]))
+        if i != j and np.isfinite(dist[i, j]):
+            nn_pairs_set.add((min(i, j), max(i, j)))
+    nn_pairs = [[i, j, round(float(dist[i, j]), 2)] for i, j in sorted(nn_pairs_set)]
+
+    # 4b) 最大连片的空间半径（米）：供前端地图圈定事件范围
+    spread_m = 0.0
+    if cluster_members and len(cluster_members[0]) >= 2:
+        members = np.asarray(cluster_members[0], dtype=int)
+        if crowd.get("homography") is None:
+            mode = crowd.get("scale_mode", "width")
+            sc = np.empty(len(members), dtype=np.float64)
+            for k, idx in enumerate(members):
+                x1, y1, x2, y2 = persons[int(idx)]["box"]
+                if mode == "height":
+                    sc[k] = float(crowd.get("body_height_m", 1.65)) / max(float(y2 - y1), 1.0)
+                else:
+                    sc[k] = float(crowd.get("shoulder_width_m", 0.45)) / max(float(x2 - x1), 1.0)
+            pts = (feet[members] - feet[members].mean(axis=0)) * sc[:, None]
+        else:
+            pts = persons_to_metric([persons[int(i)] for i in members], crowd).astype(np.float64)
+            pts = pts - pts.mean(axis=0)
+        spread_m = float(np.hypot(pts[:, 0], pts[:, 1]).max())
 
     # 5) 置信度 = 门控 × 加权得分
     gate = _clip01(close_persons / min_close)
@@ -322,11 +350,13 @@ def compute_crowding(persons: list[dict], crowding: dict | None = None,
     raw = (w["close"] * s_close + w["ratio"] * s_ratio +
            w["cluster"] * s_cluster + w["density"] * s_density) / w_sum
     confidence = float(_clip01(gate * raw))
-    level = level_from_confidence(confidence, conf_th)
+    # 置信度为 0 视为正常（即使 light 阈值被前端设成 0，也不产生“轻度”误报）
+    level = level_from_confidence(confidence, conf_th) if confidence > 0 else "none"
 
     base.update({
         "close_persons": close_persons,
         "close_pairs": close_pairs,
+        "nn_pairs": nn_pairs,
         "close_ratio": round(close_ratio, 3),
         "max_cluster": int(max_cluster),
         "clusters": [int(c) for c in clusters],
@@ -334,6 +364,7 @@ def compute_crowding(persons: list[dict], crowding: dict | None = None,
         "peak_local_density": round(peak_local, 2),
         "mean_local_density": round(mean_local, 2),
         "peak_person_index": peak_idx,
+        "spread_m": round(spread_m, 2),
         "median_nn_m": round(median_nn, 2),
         "min_nn_m": round(min_nn, 2),
         "confidence": round(confidence, 3),

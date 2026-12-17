@@ -16,6 +16,7 @@ from .rules import (  # noqa: F401
 )
 from .crowding import (  # noqa: F401
     LEVEL_BRIEF,
+    LEVEL_SHORT,
     LEVEL_TEXT,
     apply_camera_override,
     compute_crowding,

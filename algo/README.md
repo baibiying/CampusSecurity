@@ -1,7 +1,7 @@
 # CampusSecurity 算法模块（algo/）
 
-校园安防算法：**踩踏 / 人员密集**（按人与人距离 + 置信度分级，已可用，含后端 API）、**翻墙攀爬**（代码已写好，待第三视角数据集接入标定）、**火情**（占位）。
-只依赖摄像头固定机位画面，不依赖前端；输出事件 JSON + 脱敏火柴人图供后端 / WebSocket 消费。
+校园安防算法：**踩踏 / 人员密集**（按人与人距离 + 置信度分级，已可用，含后端 API、本地视频实时标注）、**翻墙攀爬**（代码已写好，待第三视角数据集接入标定）、**火情**（占位）。
+只依赖摄像头固定机位画面，不依赖前端；输出事件 JSON + 脱敏火柴人图 + 带距离连线的标注视频供后端 / WebSocket / 前端消费。
 
 ## 目录结构
 
@@ -18,6 +18,10 @@ algo/
 ├── models/              # yolo11n.pt（行人检测）、yolo11n-pose.pt（姿态），首次自动下载
 └── data/
     ├── samples/         # 公开样例图/视频（仅跑通流程用，不含真实校园数据）
+    ├── videos/          # 本地视频输入目录（见 algo/data/videos/README.md）
+    │   ├── crowd/       #   人群密集/踩踏（crowd_1/crowd_2 对应前端 field-east / gym-east，crowd_demo.webm 为演示底片）
+    │   ├── climb/       #   翻墙/攀爬（第三视角）
+    │   └── fire/        #   火焰/火情
     ├── frames/          # 调试抽帧
     └── outputs/         # 运行产物（已 gitignore），含 thresholds_cache.json 阈值缓存
 ```
@@ -27,11 +31,15 @@ algo/
 环境：Python 3.11 + `.venv`（依赖见根目录 `requirements.txt`）。以下命令都在**项目根目录**执行：
 
 ```bash
-# 跑 config.yaml 里全部 crowd 点位（当前 = 两个样例图），并读取 thresholds_cache.json 中的覆盖阈值
+# 跑 config.yaml 里全部 crowd 点位（两个样例图 + cam_crowd_local 本地视频）
 .venv/Scripts/python.exe -m algo.run_cli
 
 # 只跑某个点位 / 临时覆盖“过近”距离
 .venv/Scripts/python.exe -m algo.run_cli --only cam_crowd_vernazza --close 0.55
+.venv/Scripts/python.exe -m algo.run_cli --only cam_crowd_local
+
+# 直接处理任意本地视频（自动整幅 ROI，不必改 config）
+.venv/Scripts/python.exe -m algo.run_cli --video algo/data/videos/crowd/你的视频.mp4
 
 # 防抖/冷却/置信度分级演示（不加载模型，秒级完成）
 .venv/Scripts/python.exe -m algo.run_cli --demo
@@ -44,9 +52,28 @@ algo/
 
 | 文件 | 内容 |
 |---|---|
+| `<id>_annotated.mp4` | **本地视频模式标注视频**：原始画面上实时画 人与人间距连线（过近粗红线+米数，最近邻细青线+米数）、人身检测框+骨架、人头圆标+编号、顶部 人数/置信度/等级(正常·轻·中·重)/过近人数/连片/局部密度 + 置信度条 |
+| `<id>_frames.json` | 本地视频模式逐帧结果：`frame_idx / timestamp / count / close_persons / close_pairs / max_cluster / peak_local_density / confidence / level / raw_level / level_brief / level_text`（`level_brief` 即 正常/轻度/中度/重度） |
+| `<id>_events.json` | 本地视频模式事件（`--video` 模式；含 targets 通知对象） |
 | `cam_crowd_*_stick.png` | **脱敏火柴人视图**：黑底 + 关节点连线 + 匿名小人 + 过近红线 + 置信度条 |
 | `events.json` | 所有事件（`camera_id / type / level / level_text / message / score / data / targets`） |
 | `demo_dwell.json` | 防抖/冷却演示逐步结果（含 `confidence / raw_level / level`） |
+
+## 本地视频输入（无实时流时）
+
+没有实时视频流时，算法直接从 `algo/data/videos/` 下的本地视频逐帧读取（`cv2.VideoCapture`），
+在基础视频上实时画人与人之间的距离、识别人头人身并计算置信度，返回 轻/中/重：
+
+1. 把视频放进 `algo/data/videos/crowd/`（说明见该目录 `README.md`）。
+2. 跑 `.venv/Scripts/python.exe -m algo.run_cli --video algo/data/videos/crowd/xxx.mp4`
+   （或改 `config.yaml` 的 `cam_crowd_local.source` / `roi` 后 `--only cam_crowd_local`）。
+3. 输出 `cam_video_local_annotated.mp4`（或 `cam_crowd_local_annotated.mp4`）与逐帧 `*_frames.json`；
+   每帧结果里有 `level` / `level_text` / `level_brief`，即 正常 / 轻度(轻) / 中度(中) / 重度(重)。
+4. 后端 `server.py` 的视频点位（`field-east` 读 `crowd_1.mp4`、`gym-east` 读 `crowd_2.mp4`、`cam_crowd_local`）首次被 `/status`、`/frame` 或 `/mjpeg` 访问时自动启动后台逐帧分析线程：读取视频（循环播放），每帧叠加检测框/骨架/距离连线并编码为 JPEG；前端 `<img src="/api/crowd/cameras/field-east/mjpeg">` 持续取最新画面，`/status` 返回同一份最新检测结果。`cam_crowd_local` 也可用 `POST /analyze` 单步取帧。
+
+前端演示视频：`algo/data/videos/crowd/crowd_1.mp4`（2032×1080，30fps，208 帧）→ `field-east` 操场西看台 · 东；
+`crowd_2.mp4`（2032×1080，30fps，133 帧）→ `gym-east` 体育馆门口 · 东；默认参数下两路均为重度预警（置信度约 0.9+）。
+另外 `crowd_demo.webm`（复制自 `samples/crowd_festival.webm`，竖屏 720×1280，30fps，约 10.8s）：逐帧跑完 323 帧，峰值置信度 0.857（19 人中 15 人过近）→ 重度；分布：正常 171 帧 / 轻度 76 帧 / 中度 74 帧 / 重度 2 帧，触发 25 条事件。
 
 ## 人员密集判定（crowding.py）
 
@@ -100,8 +127,10 @@ algo/
 | GET | `/api/crowd/cameras/{id}/thresholds` | 当前生效阈值（`confidence_thresholds`、`crowding`）+ `overrides` + `defaults` |
 | PUT | `/api/crowd/cameras/{id}/thresholds` | **前端滑块调用**：写入缓存。支持 `{"confidence_thresholds":{"light":..,"medium":..,"heavy":..}}`、`{"light":..,"medium":..,"heavy":..}`、`{"crowding":{"close_distance_m":..,...}}`、`{"dwell_frames":..}` 等；非法值返回 400（如 `light <= medium <= heavy` 不满足） |
 | POST | `/api/crowd/cameras/{id}/thresholds/reset` | 清除该点位覆盖，恢复默认 |
-| GET | `/api/crowd/cameras/{id}/status` | 最近一次结果：`confidence / level / level_text / level_brief / thresholds / events` |
-| POST | `/api/crowd/cameras/{id}/analyze` | 立即对 source 跑一次（图或视频下一帧） |
+| GET | `/api/crowd/cameras/{id}/status` | 最近一次结果：`confidence / level / level_text / level_brief / level_short / grade / count / people / has_alert / spread_m / targets / notify / thresholds / started_at / updated_at / frames / events`；视频点位首次访问会自动启动后台逐帧分析线程 |
+| POST | `/api/crowd/cameras/{id}/analyze` | 立即对 source 跑一次（图或视频下一帧）；视频点位已有后台线程时直接返回最新结果 |
+| GET | `/api/crowd/cameras/{id}/mjpeg?fps=10` | **前端监控画面**：实时识别视频流（原视频帧 + 检测框/骨架/人头/距离连线 + 顶部信息条），`multipart/x-mixed-replace`，浏览器 `<img src>` 直接播放 |
+| GET | `/api/crowd/cameras/{id}/frame` | 最新一帧叠加画面 JPEG（底部缩略图、MJPEG 兜底） |
 | GET | `/api/crowd/stream/{id}?count=&interval=` | 连续返回 NDJSON 帧结果 |
 | GET | `/api/crowd/cameras/{id}/stick` | 最近一次脱敏火柴人 PNG |
 | GET | `/api/events?limit=` | 最近事件（含 `targets` 通知对象） |
@@ -151,7 +180,11 @@ curl -X PUT ... -d '{"crowding":{"close_distance_m":0.5,"min_close_persons":6}}'
 
 ## 后续前端对接要点
 
-- 前端滑块初始化：`GET /thresholds` 拿 `confidence_thresholds` 与 `crowding` 当前值；拖动后 `PUT /thresholds`（或 `/reset`）写回缓存。
-- 实时状态：`GET /status` 或 `WS /ws/{id}` 拿 `confidence / level / level_text / level_brief / thresholds`；脱敏图 `GET /stick`。
-- 通知对象：`NotificationRules(config).targets(level)`（已附在事件 `targets` 里）：`light → 保安`、`medium → 校领导`、`heavy → 校领导 + 120`。
-- 注意：`crowd_festival.webm` 是早期下载的可选样例，当前 YOLO 在该片上未检出目标，未接入配置，可忽略。
+- 前端已通过 `src/duty/api.ts` 接入：
+  - 实时点位 `field-east`（操场西看台 · 东，`crowd_1.mp4`）/ `gym-east`（体育馆门口 · 东，`crowd_2.mp4`）每 800ms 轮询 `GET /status`，映射为后端等级/置信度/人数/通知对象 → 地图预警标记与事件卡；
+  - 点击这两路摄像头（缩略图或地图圆点）在现有监控弹层里播放 `GET /mjpeg` 带检测框/距离连线的动态画面，缩略图用 `GET /frame`；
+  - 「通知门槛」弹层首次打开时用后端阈值/通知对象初始化，拖动滑块或勾选通知对象后 `PUT /thresholds` 写回两个实时点位（前端「中」→ `medium`、前端「重」→ `heavy`，`light` 取 `min(0.35, medium)`；通知对象按 `轻/中/重` 同步）；
+  - 开发环境由 `vite.config.ts` 的 `/api` 代理转发到 `http://127.0.0.1:8765`（可用环境变量 `ALGO_API` 覆盖）；也可用 `VITE_ALGO_API` 直连（后端已开 CORS）。
+- 通知对象：`NotificationRules(config).targets(level)`（已附在事件与 `/status` 的 `targets` 里）：`light → 保安`、`medium → 学校领导`、`heavy → 学校领导 + 120`（配置里的 `校领导` 自动归一为前端的 `学校领导`）。
+- 本地视频点位 `cam_crowd_local` 已接入配置；`GET /stick` 仍返回脱敏火柴人图，标注视频也可由 `run_cli` 离线生成。
+- 合成数据 / 合成视频的 `spread_m`（最大连片人群的空间半径，米）随 `/status` 返回，前端地图圈定事件范围用。

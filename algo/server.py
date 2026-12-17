@@ -1,19 +1,24 @@
-"""后端服务：阈值缓存 + REST API（给前端读/改阈值、拿检测结果）。
+"""后端服务：阈值缓存 + REST API（给前端读/改阈值、拿检测结果、看实时识别画面）。
 
 职责（对应最新需求）：
 1. 后端缓存里保存每个点位的阈值（前端滑块调整后写入缓存）；
 2. 实时监控时，算法每帧从缓存读取阈值，计算 0~1 的踩踏风险置信度，
    按缓存中的分级阈值返回 轻度 / 中度 / 重度 人员密集；
-3. 对外暴露 REST 接口：
+3. 视频点位（如 field-east = 操场西看台·东、gym-east = 体育馆门口·东）由后台线程
+   逐帧读取本地视频 → 检测/测距 → 在原视频上叠加检测框、骨架、人头、距离连线，
+   前端用 MJPEG 直接播放带标注的动态画面，用 /status 轮询同一份最新结果驱动地图预警；
+4. 对外暴露 REST 接口：
      GET    /api/health
      GET    /api/crowd/cameras
-     GET    /api/crowd/cameras/{id}/thresholds        读当前阈值
-     PUT    /api/crowd/cameras/{id}/thresholds        改阈值（前端滑块调用，写入缓存）
+     GET    /api/crowd/cameras/{id}/thresholds        读当前阈值（含通知对象）
+     PUT    /api/crowd/cameras/{id}/thresholds        改阈值/通知对象（前端滑块调用，写入缓存）
      POST   /api/crowd/cameras/{id}/thresholds/reset  恢复默认
-     GET    /api/crowd/cameras/{id}/status            最近一次检测结果（含等级/置信度）
-     POST   /api/crowd/cameras/{id}/analyze           立即对当前 source（图/视频）跑一次
+     GET    /api/crowd/cameras/{id}/status            最近一次检测结果（含等级/置信度/通知对象）
+     POST   /api/crowd/cameras/{id}/analyze           立即对当前 source（图/视频）跑一次/取最新结果
      GET    /api/crowd/stream/{id}?interval=1         按帧返回检测结果（前端轮询用）
      GET    /api/crowd/cameras/{id}/stick             最近一次脱敏火柴人视图（PNG）
+     GET    /api/crowd/cameras/{id}/mjpeg?fps=10      实时识别画面流（原视频+检测框/距离连线，MJPEG）
+     GET    /api/crowd/cameras/{id}/frame             最新一帧叠加画面（JPEG，缩略图/兜底用）
      GET    /api/events                               最近事件（含通知对象）
      WS     /api/crowd/ws/{id}                        实时推送（可选）
 
@@ -26,21 +31,43 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .common import Event, load_config, resolve_path
 from .crowd_detector import CrowdDetector
-from .crowding import (LEVEL_BRIEF, LEVEL_TEXT, apply_camera_override,
+from .crowding import (LEVEL_BRIEF, LEVEL_SHORT, LEVEL_TEXT, apply_camera_override,
                        merge_crowding, resolve_params, validate_crowding)
 from .rules import (DEFAULT_CONFIDENCE_THRESHOLDS, LEVEL_ORDER,
                     NotificationRules, validate_confidence_thresholds)
+
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+DEFAULT_NOTIFY = {"light": ["保安"], "medium": ["学校领导"], "heavy": ["120"]}
+NOTIFY_ALIAS = {"校领导": "学校领导"}
+GRADE_TO_LEVEL = {"轻": "light", "中": "medium", "重": "heavy"}
+
+
+def _norm_who(name: str) -> str:
+    s = str(name).strip()
+    return NOTIFY_ALIAS.get(s, s)
+
+
+def _as_list(v: Any) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [_norm_who(v)] if v.strip() else []
+    return [_norm_who(x) for x in v if str(x).strip()]
+
 
 # ---------------------------------------------------------------------------
 # 阈值缓存（后端内存缓存；可选持久化到 JSON 文件）
@@ -72,6 +99,8 @@ class ThresholdCache:
                 cur.setdefault("crowding", {}).update(v)
             elif k == "confidence_thresholds" and isinstance(v, dict):
                 cur.setdefault("confidence_thresholds", {}).update(v)
+            elif k == "notify" and isinstance(v, dict):
+                cur.setdefault("notify", {}).update(v)
             else:
                 cur[k] = v
         self._save()
@@ -99,16 +128,29 @@ class CameraState:
         self.last_result: dict | None = None
         self.last_events: list[dict] = []
         self.last_stick: bytes | None = None
+        self.last_overlay: bytes | None = None          # 最新叠加画面 JPEG（含框/骨架/距离线）
+        self.last_overlay_frame: np.ndarray | None = None
+        self.last_overlay_ts: float = 0.0
+        self.last_raw_frame: np.ndarray | None = None     # 最新原始帧（用于按需渲染脱敏火柴人）
         self.last_ts: float = 0.0
         self.frame_idx = 0
+        # 持续预警统计：从等级变为非 none 开始计时/计帧，回到 none 清零
+        self.alert_started_at: float = 0.0
+        self.alert_frames: int = 0
 
     def snapshot(self) -> dict:
         r = self.last_result
         if not r:
-            return {"camera_id": self.id, "level": "none", "level_text": LEVEL_TEXT["none"],
-                    "confidence": 0.0, "count": 0, "updated_at": 0.0}
-        keep = {k: v for k, v in r.items() if k != "persons"}
+            return {"camera_id": self.id, "level": "none", "raw_level": "none",
+                    "level_text": LEVEL_TEXT["none"], "level_brief": LEVEL_BRIEF["none"],
+                    "level_short": LEVEL_SHORT["none"], "confidence": 0.0, "count": 0,
+                    "updated_at": 0.0, "started_at": 0.0, "frames": 0, "alert_frames": 0}
+        keep = {k: v for k, v in r.items()
+                if k not in ("persons", "close_pairs", "nn_pairs", "cluster_members", "clusters")}
         keep["updated_at"] = self.last_ts
+        keep["started_at"] = self.alert_started_at or self.last_ts
+        keep["frames"] = self.alert_frames
+        keep["alert_frames"] = self.alert_frames
         return keep
 
 
@@ -125,6 +167,13 @@ class AppState:
         self.events: list[dict] = []
         self.capture: dict[str, cv2.VideoCapture] = {}
         self._lock = asyncio.Lock()
+        # 每个点位的后台逐帧分析线程（视频源）与互斥锁
+        self.workers: dict[str, threading.Thread] = {}
+        self._cam_locks: dict[str, threading.Lock] = {}
+        self._det_lock = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._infer_lock = threading.Lock()      # 多路后台线程共用同一组 YOLO 模型，推理串行化
+        self._stop_workers = threading.Event()
         for cam in self.config.get("cameras", []) or []:
             if cam.get("type") == "crowd":
                 self.cameras[cam["id"]] = CameraState(cam, self.config)
@@ -135,6 +184,11 @@ class AppState:
                 return cam
         raise KeyError(camera_id)
 
+    def _lock_for(self, camera_id: str) -> threading.Lock:
+        if camera_id not in self._cam_locks:
+            self._cam_locks[camera_id] = threading.Lock()
+        return self._cam_locks[camera_id]
+
     def effective_cfg(self, camera_id: str) -> dict:
         cam = self._get_cam(camera_id)
         base_crowding = merge_crowding(self.config.get("crowding_defaults"), cam.get("crowding"))
@@ -143,6 +197,30 @@ class AppState:
                                         "confidence_thresholds": dict(self.config.get("confidence_thresholds") or {})},
                                        overrides)
         return merged
+
+    # ---- 通知对象（可被阈值缓存里的 notify 覆盖） ----
+    def notify_map(self, camera_id: str) -> dict[str, list[str]]:
+        base = dict(DEFAULT_NOTIFY)
+        cfg_notify = self.config.get("notify") or {}
+        for lv in LEVEL_ORDER:
+            if lv in cfg_notify:
+                base[lv] = _as_list(cfg_notify.get(lv))
+        ov = (self.cache.get(camera_id) or {}).get("notify")
+        if isinstance(ov, dict):
+            for k, v in ov.items():
+                lv = GRADE_TO_LEVEL.get(k, k)
+                if lv in LEVEL_ORDER and isinstance(v, (list, tuple)):
+                    base[lv] = _as_list(v)
+        return {lv: list(base.get(lv) or []) for lv in LEVEL_ORDER}
+
+    def notify_frontend(self, camera_id: str) -> dict[str, list[str]]:
+        m = self.notify_map(camera_id)
+        return {"轻": m["light"], "中": m["medium"], "重": m["heavy"]}
+
+    def targets_for(self, camera_id: str, level: str) -> list[str]:
+        if level not in LEVEL_ORDER:
+            return []
+        return self.notify_map(camera_id).get(level, [])
 
     def thresholds_payload(self, camera_id: str) -> dict:
         """当前生效的阈值（默认 + 缓存覆盖）与默认值，供前端滑块展示。"""
@@ -156,74 +234,207 @@ class AppState:
             "camera_id": camera_id,
             "confidence_thresholds": conf,
             "crowding": {k: v for k, v in crowd.items() if k != "homography"},
+            "notify": self.notify_frontend(camera_id),
             "overrides": self.cache.get(camera_id) or {},
-            "defaults": {"confidence_thresholds": default_conf, "crowding": base_crowding},
+            "defaults": {"confidence_thresholds": default_conf, "crowding": base_crowding,
+                         "notify": self.notify_frontend(camera_id)},
         }
 
     def detector(self, camera_id: str) -> CrowdDetector:
-        if camera_id not in self.detectors:
-            cam = self._get_cam(camera_id)
-            merged = self.effective_cfg(camera_id)
-            self.detectors[camera_id] = CrowdDetector(merged, self.config,
-                                                      shared_models=self.shared_models,
-                                                      threshold_provider=self.cache.get)
-        return self.detectors[camera_id]
+        with self._det_lock:
+            if camera_id not in self.detectors:
+                cam = self._get_cam(camera_id)
+                merged = self.effective_cfg(camera_id)
+                self.detectors[camera_id] = CrowdDetector(merged, self.config,
+                                                          shared_models=self.shared_models,
+                                                          threshold_provider=self.cache.get)
+            return self.detectors[camera_id]
 
     # ---- 分析 ----
-    def analyze_frame(self, camera_id: str, frame: Any, timestamp: float | None = None) -> tuple[dict, list[Event], bytes]:
+    def analyze_frame(self, camera_id: str, frame: Any, timestamp: float | None = None,
+                      render_stick: bool = True) -> tuple[dict, list[Event], bytes]:
+        """对一帧跑检测（调用方需持有该点位的锁）。"""
         det = self.detector(camera_id)
         st = self.cameras[camera_id]
         ts = time.time() if timestamp is None else timestamp
-        result, events = det.process(frame, st.frame_idx, timestamp=ts)
+        with self._infer_lock:
+            result, events = det.process(frame, st.frame_idx, timestamp=ts)
         st.frame_idx += 1
         st.last_result = result
         st.last_ts = ts
-        stick = det.render(frame, result)
-        ok, buf = cv2.imencode(".png", stick)
-        if ok:
-            st.last_stick = buf.tobytes()
+        st.last_raw_frame = frame
+        # 持续预警计时（按确认后的等级）
+        if result.get("level", "none") != "none":
+            if st.alert_frames == 0:
+                st.alert_started_at = ts
+            st.alert_frames += 1
+        else:
+            st.alert_frames = 0
+            st.alert_started_at = 0.0
+        if render_stick:
+            stick = det.render(frame, result)
+            ok, buf = cv2.imencode(".png", stick)
+            if ok:
+                st.last_stick = buf.tobytes()
         for ev in events:
             d = ev.to_dict()
-            d["targets"] = self.notify.targets(ev.level)
+            d["targets"] = self.targets_for(camera_id, ev.level)
             d["level_text"] = LEVEL_TEXT.get(ev.level, ev.level)
             d["level_brief"] = LEVEL_BRIEF.get(ev.level, ev.level)
+            d["level_short"] = LEVEL_SHORT.get(ev.level, ev.level)
             st.last_events.append(d)
             self.events.append(d)
         if len(self.events) > 500:
             self.events = self.events[-500:]
-        # 同时在 result 里带上 targets（如果产生了事件）
-        if events:
-            result["targets"] = self.notify.targets(events[0].level)
-        result["level_text"] = LEVEL_TEXT.get(result["raw_level"], result["raw_level"])
-        result["level_brief"] = LEVEL_BRIEF.get(result["raw_level"], result["raw_level"])
+        # 在 result 里带上当前等级的 targets 与中文等级（前端直接用）
+        lv = result.get("level", "none")
+        raw = result.get("raw_level", lv)
+        result["targets"] = self.targets_for(camera_id, lv if lv != "none" else raw)
+        result["level_text"] = LEVEL_TEXT.get(lv, lv)
+        result["level_brief"] = LEVEL_BRIEF.get(lv, lv)
+        result["level_short"] = LEVEL_SHORT.get(lv, lv)
+        result["raw_level_text"] = LEVEL_TEXT.get(raw, raw)
+        result["raw_level_brief"] = LEVEL_BRIEF.get(raw, raw)
         return result, events, st.last_stick or b""
+
+    def _store_overlay(self, camera_id: str, frame: Any, result: dict) -> None:
+        """把检测框/骨架/人头/距离线叠加到原视频帧并编码为 JPEG，存为最新画面。"""
+        det = self.detectors.get(camera_id) or self.detector(camera_id)
+        if not hasattr(det, "render_overlay"):
+            return
+        cam = self._get_cam(camera_id)
+        width = int(cam.get("stream_width", self.config.get("stream_width", 1280)) or 0)
+        quality = int(cam.get("stream_quality", self.config.get("stream_quality", 80)))
+        try:
+            overlay = det.render_overlay(frame, result)
+        except Exception:  # noqa: BLE001
+            return
+        if width and overlay.shape[1] > width:
+            h = int(round(overlay.shape[0] * width / overlay.shape[1] / 2.0) * 2)
+            overlay = cv2.resize(overlay, (width, max(2, h)), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", overlay, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if ok:
+            st = self.cameras[camera_id]
+            st.last_overlay = buf.tobytes()
+            st.last_overlay_frame = overlay
+            st.last_overlay_ts = time.time()
 
     def analyze_source_once(self, camera_id: str) -> dict:
         cam = self._get_cam(camera_id)
+        worker = self.workers.get(camera_id)
+        if worker is not None and worker.is_alive():
+            # 后台线程已在持续逐帧分析：直接返回最新结果，不重复推进视频
+            return self.cameras[camera_id].snapshot()
         src = resolve_path(cam["source"])
         if not src.exists():
             raise FileNotFoundError(str(src))
-        if src.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".webp"):
+        if src.suffix.lower() in IMAGE_EXTS:
             frame = cv2.imread(str(src))
             if frame is None:
                 raise ValueError(f"cannot decode image: {src}")
-            result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time())
-            return self.cameras[camera_id].snapshot()
+            with self._lock_for(camera_id):
+                result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time())
+                self._store_overlay(camera_id, frame, result)
+                return self.cameras[camera_id].snapshot()
         # 视频：读一帧（或按 capture 顺序读下一帧）
-        cap = self.capture.get(camera_id)
-        if cap is None or not cap.isOpened():
-            cap = cv2.VideoCapture(str(src))
-            self.capture[camera_id] = cap
-        ok, frame = cap.read()
-        if not ok:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        with self._lock_for(camera_id):
+            cap = self.capture.get(camera_id)
+            if cap is None or not cap.isOpened():
+                cap = cv2.VideoCapture(str(src))
+                self.capture[camera_id] = cap
             ok, frame = cap.read()
-        if not ok:
-            raise ValueError(f"cannot read video frame: {src}")
-        result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time())
-        return self.cameras[camera_id].snapshot()
+            if not ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = cap.read()
+            if not ok:
+                raise ValueError(f"cannot read video frame: {src}")
+            result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time())
+            self._store_overlay(camera_id, frame, result)
+            return self.cameras[camera_id].snapshot()
+
+    # ---- 视频点位后台逐帧线程（MJPEG 画面与地图预警共用同一份结果） ----
+    def ensure_worker(self, camera_id: str) -> bool:
+        """启动该视频点位的后台逐帧分析线程；图片点位/源文件不存在返回 False。"""
+        cam = self._get_cam(camera_id)
+        src = resolve_path(cam["source"])
+        if src.suffix.lower() in IMAGE_EXTS or not src.is_file():
+            return False
+        with self._worker_lock:
+            th = self.workers.get(camera_id)
+            if th is not None and th.is_alive():
+                return True
+            th = threading.Thread(target=self._worker_loop, args=(camera_id,),
+                                  daemon=True, name=f"cam-{camera_id}")
+            self.workers[camera_id] = th
+            th.start()
+            return True
+
+    def _worker_loop(self, camera_id: str) -> None:
+        cam = self._get_cam(camera_id)
+        src = resolve_path(cam["source"])
+        stride = max(1, int(cam.get("stride", 1)))
+        fps = float(cam.get("stream_fps", self.config.get("stream_fps", 10.0)) or 10.0)
+        fps = max(1.0, min(30.0, fps))
+        interval = 1.0 / fps
+        cap = cv2.VideoCapture(str(src))
+        step = 0
+        try:
+            while not self._stop_workers.is_set():
+                t0 = time.time()
+                if not cap.isOpened():
+                    self._stop_workers.wait(0.5)
+                    cap = cv2.VideoCapture(str(src))
+                    continue
+                ok, frame = cap.read()
+                if not ok:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    continue
+                step += 1
+                if stride > 1 and step % stride != 0:
+                    continue
+                with self._lock_for(camera_id):
+                    if self._stop_workers.is_set():
+                        break
+                    result, _, _ = self.analyze_frame(camera_id, frame, timestamp=time.time(),
+                                                      render_stick=False)
+                    self._store_overlay(camera_id, frame, result)
+                wait = interval - (time.time() - t0)
+                if wait > 0:
+                    self._stop_workers.wait(wait)
+        finally:
+            cap.release()
+
+    def decorate_snapshot(self, camera_id: str, snap: dict | None = None) -> dict:
+        """给 snapshot 补齐前端预警直接要用的字段（等级简称/人数/通知对象/持续帧数等）。"""
+        cs = self.cameras[camera_id]
+        snap = cs.snapshot() if snap is None else dict(snap)
+        level = str(snap.get("level", "none"))
+        raw = str(snap.get("raw_level", level))
+        snap["thresholds"] = self.thresholds_payload(camera_id)["confidence_thresholds"]
+        snap["notify"] = self.notify_frontend(camera_id)
+        snap["level_text"] = LEVEL_TEXT.get(level, level)
+        snap["level_brief"] = LEVEL_BRIEF.get(level, level)
+        snap["level_short"] = LEVEL_SHORT.get(level, level)
+        snap["raw_level_text"] = LEVEL_TEXT.get(raw, raw)
+        snap["raw_level_brief"] = LEVEL_BRIEF.get(raw, raw)
+        snap["has_alert"] = level != "none"
+        snap["grade"] = LEVEL_SHORT.get(level) if level != "none" else None
+        snap["people"] = int(snap.get("count", 0) or 0)
+        snap["targets"] = self.targets_for(camera_id, level)
+        # 事件摘要（去掉逐人框等大字段，避免 /status 轮询包过大）
+        snap["events"] = [
+            {k: ev.get(k) for k in ("camera_id", "camera_name", "type", "level", "level_text",
+                                    "level_brief", "level_short", "message", "timestamp",
+                                    "frame_idx", "score", "targets")}
+            for ev in cs.last_events[-5:]
+        ]
+        return snap
 
     def release(self) -> None:
+        self._stop_workers.set()
+        for th in self.workers.values():
+            th.join(timeout=1.0)
+        self.workers.clear()
         for cap in self.capture.values():
             cap.release()
         self.capture.clear()
@@ -244,12 +455,15 @@ def get_state() -> AppState:
 # FastAPI 应用
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="CampusSecurity Crowd API", version="0.2.0")
+app = FastAPI(title="CampusSecurity Crowd API", version="0.3.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False,
+                   allow_methods=["*"], allow_headers=["*"])
 
 
 class ThresholdUpdate(BaseModel):
     confidence_thresholds: dict[str, float] | None = Field(default=None)
     crowding: dict[str, Any] | None = Field(default=None)
+    notify: dict[str, list[str]] | None = Field(default=None)
     # 兼容直接传 {"light":0.3,"medium":0.5,"heavy":0.8}
     light: float | None = None
     medium: float | None = None
@@ -270,6 +484,14 @@ class ThresholdUpdate(BaseModel):
                 ov.setdefault("confidence_thresholds", {})[lv] = v
         if self.crowding:
             ov["crowding"] = dict(self.crowding)
+        if self.notify:
+            nm: dict[str, list[str]] = {}
+            for k, v in self.notify.items():
+                lv = GRADE_TO_LEVEL.get(k, k)
+                if lv in LEVEL_ORDER and isinstance(v, (list, tuple)):
+                    nm[lv] = _as_list(v)
+            if nm:
+                ov["notify"] = nm
         for k in ("dwell_frames", "cooldown_sec", "conf", "pose_conf"):
             v = getattr(self, k)
             if v is not None:
@@ -288,11 +510,16 @@ async def list_cameras():
     st = get_state()
     out = []
     for cid, cs in st.cameras.items():
+        src = resolve_path(cs.cfg.get("source", ""))
+        is_video = src.is_file() and src.suffix.lower() not in IMAGE_EXTS
         out.append({
             "id": cid,
             "name": cs.cfg.get("name", cid),
             "type": cs.cfg.get("type"),
             "source": cs.cfg.get("source"),
+            "live": is_video,
+            "stream": f"/api/crowd/cameras/{cid}/mjpeg",
+            "frame": f"/api/crowd/cameras/{cid}/frame",
             "status": cs.snapshot(),
         })
     return {"cameras": out}
@@ -360,13 +587,9 @@ async def get_status(camera_id: str):
     st = get_state()
     if camera_id not in st.cameras:
         raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
-    cs = st.cameras[camera_id]
-    snap = cs.snapshot()
-    snap["thresholds"] = st.thresholds_payload(camera_id)["confidence_thresholds"]
-    snap["level_text"] = LEVEL_TEXT.get(snap.get("level", "none"), snap.get("level", "none"))
-    snap["level_brief"] = LEVEL_BRIEF.get(snap.get("level", "none"), snap.get("level", "none"))
-    snap["events"] = cs.last_events[-5:]
-    return snap
+    # 视频点位：首次访问即启动后台逐帧分析线程（MJPEG 与预警轮询共用）
+    st.ensure_worker(camera_id)
+    return st.decorate_snapshot(camera_id)
 
 
 @app.post("/api/crowd/cameras/{camera_id}/analyze")
@@ -374,17 +597,14 @@ async def analyze(camera_id: str):
     st = get_state()
     if camera_id not in st.cameras:
         raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
+    st.ensure_worker(camera_id)
     try:
         snap = await asyncio.to_thread(st.analyze_source_once, camera_id)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=f"source not found: {e}")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    snap["thresholds"] = st.thresholds_payload(camera_id)["confidence_thresholds"]
-    snap["level_text"] = LEVEL_TEXT.get(snap.get("level", "none"), snap.get("level", "none"))
-    snap["level_brief"] = LEVEL_BRIEF.get(snap.get("level", "none"), snap.get("level", "none"))
-    snap["events"] = st.cameras[camera_id].last_events[-5:]
-    return snap
+    return st.decorate_snapshot(camera_id, snap)
 
 
 @app.get("/api/crowd/cameras/{camera_id}/stick")
@@ -393,6 +613,16 @@ async def get_stick(camera_id: str):
     if camera_id not in st.cameras:
         raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
     cs = st.cameras[camera_id]
+    if cs.last_stick is None:
+        # 后台线程渲染时跳过了火柴人编码：用最新原始帧和结果按需补一张
+        if cs.last_raw_frame is not None and cs.last_result is not None and camera_id in st.detectors:
+            try:
+                stick = st.detectors[camera_id].render(cs.last_raw_frame, cs.last_result)
+                ok, buf = cv2.imencode(".png", stick)
+                if ok:
+                    cs.last_stick = buf.tobytes()
+            except Exception:  # noqa: BLE001
+                pass
     if cs.last_stick is None:
         try:
             await asyncio.to_thread(st.analyze_source_once, camera_id)
@@ -404,6 +634,66 @@ async def get_stick(camera_id: str):
                     headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/crowd/cameras/{camera_id}/frame")
+async def get_frame(camera_id: str):
+    """最新一帧叠加了检测框/距离连线的画面（JPEG）。缩略图或 MJPEG 失败的兜底。"""
+    st = get_state()
+    if camera_id not in st.cameras:
+        raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
+    cs = st.cameras[camera_id]
+    started = st.ensure_worker(camera_id)
+    if started:
+        deadline = time.time() + 6.0
+        while time.time() < deadline and cs.last_overlay is None:
+            await asyncio.sleep(0.05)
+    if cs.last_overlay is None:
+        try:
+            await asyncio.to_thread(st.analyze_source_once, camera_id)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=f"source not found: {e}")
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(e))
+    if cs.last_overlay is None:
+        raise HTTPException(status_code=404, detail="no overlay frame available")
+    return Response(content=cs.last_overlay, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/crowd/cameras/{camera_id}/mjpeg")
+async def mjpeg(camera_id: str, fps: float = 10.0, width: int | None = None):
+    """实时识别画面流（MJPEG）：原视频帧 + 检测框/骨架/人头/人与人距离连线 + 顶部信息条。"""
+    st = get_state()
+    if camera_id not in st.cameras:
+        raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
+    cs = st.cameras[camera_id]
+    started = st.ensure_worker(camera_id)
+    if not started:
+        # 图片点位：跑一次得到叠加画面后循环推同一帧
+        try:
+            await asyncio.to_thread(st.analyze_source_once, camera_id)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=f"source not found: {e}")
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(e))
+    interval = 1.0 / max(1.0, min(30.0, float(fps)))
+
+    async def gen():
+        last = None
+        try:
+            while True:
+                jpeg = cs.last_overlay
+                if jpeg and jpeg is not last:
+                    last = jpeg
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                           + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                await asyncio.sleep(interval)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
+                             headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+
 @app.get("/api/crowd/stream/{camera_id}")
 async def stream(camera_id: str, count: int = 1, interval: float = 0.0):
     """连续分析 source 并返回若干帧结果（前端轮询 / SSE 都可）。"""
@@ -411,14 +701,13 @@ async def stream(camera_id: str, count: int = 1, interval: float = 0.0):
     if camera_id not in st.cameras:
         raise HTTPException(status_code=404, detail=f"camera not found: {camera_id}")
     n = max(1, min(30, int(count)))
+    st.ensure_worker(camera_id)
 
     async def gen():
         for _ in range(n):
             snap = await asyncio.to_thread(st.analyze_source_once, camera_id)
-            snap["thresholds"] = st.thresholds_payload(camera_id)["confidence_thresholds"]
-            snap["level_text"] = LEVEL_TEXT.get(snap.get("level", "none"), snap.get("level", "none"))
-            snap["level_brief"] = LEVEL_BRIEF.get(snap.get("level", "none"), snap.get("level", "none"))
-            yield json.dumps(snap, ensure_ascii=False) + "\n"
+            payload = st.decorate_snapshot(camera_id, snap)
+            yield json.dumps(payload, ensure_ascii=False) + "\n"
             if interval > 0:
                 await asyncio.sleep(interval)
 
@@ -439,13 +728,12 @@ async def ws_stream(ws: WebSocket, camera_id: str, interval: float = 1.0):
         await ws.close(code=4404)
         return
     await ws.accept()
+    st.ensure_worker(camera_id)
     try:
         while True:
             snap = await asyncio.to_thread(st.analyze_source_once, camera_id)
-            snap["thresholds"] = st.thresholds_payload(camera_id)["confidence_thresholds"]
-            snap["level_text"] = LEVEL_TEXT.get(snap.get("level", "none"), snap.get("level", "none"))
-            snap["level_brief"] = LEVEL_BRIEF.get(snap.get("level", "none"), snap.get("level", "none"))
-            await ws.send_json(snap)
+            payload = st.decorate_snapshot(camera_id, snap)
+            await ws.send_json(payload)
             await asyncio.sleep(max(0.05, min(60.0, float(interval))))
     except WebSocketDisconnect:
         pass

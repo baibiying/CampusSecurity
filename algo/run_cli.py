@@ -68,8 +68,25 @@ def run_image_detector(det, cam: dict, config: dict, notify: NotificationRules, 
     return events
 
 
-def run_video_detector(det, cam: dict, config: dict, notify: NotificationRules, out_dir: Path):
-    """按 stride 抽帧处理视频/摄像头流（source 可为本地视频或 RTSP/摄像头编号）。"""
+def _open_writer(path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWriter:
+    """优先 mp4v（OpenCV 自带、浏览器可播放）/ VP90（webm），打不开再退回其他。"""
+    ext = path.suffix.lower()
+    candidates = ["mp4v", "avc1", "H264"] if ext == ".mp4" else ["VP90", "VP80", "mp4v"]
+    for fourcc in candidates:
+        w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*fourcc), fps, size)
+        if w.isOpened():
+            return w
+    return cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+
+
+def run_video_detector(det, cam: dict, config: dict, notify: NotificationRules, out_dir: Path,
+                       annotated: bool = False):
+    """按 stride 抽帧处理视频/摄像头流（source 可为本地视频或 RTSP/摄像头编号）。
+
+    annotated=True 时（本地视频演示）：在原始视频帧上实时画人与人距离/头身/骨架，
+    逐帧输出标注视频 <id>_annotated.mp4 与 <id>_frames.json（每帧含置信度与 轻/中/重）。
+    非 crowd 检测器或未要求 annotated 时只保存最后一帧 <id>_last.png。
+    """
     source = cam["source"]
     src_path = resolve_path(source)
     cap = cv2.VideoCapture(str(src_path)) if not str(source).isdigit() else cv2.VideoCapture(int(source))
@@ -78,11 +95,16 @@ def run_video_detector(det, cam: dict, config: dict, notify: NotificationRules, 
         return []
     stride = max(1, int(cam.get("stride", 1)))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    out_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    out_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     out_dir.mkdir(parents=True, exist_ok=True)
     events: list[Event] = []
+    frames_log: list[dict] = []
+    writer = None
     idx = 0
     last_rendered = None
     last_result = None
+    writer_path = out_dir / f"{cam['id']}_annotated.mp4"
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -92,9 +114,48 @@ def run_video_detector(det, cam: dict, config: dict, notify: NotificationRules, 
             result, evs = det.process(frame, idx, timestamp=ts)
             events.extend(evs)
             last_result = result
-            last_rendered = det.render(frame, result)
+            if annotated and hasattr(det, "render_overlay"):
+                last_rendered = det.render_overlay(frame, result)
+                if writer is None:
+                    h, w = last_rendered.shape[:2]
+                    writer = _open_writer(writer_path, fps / stride, (w, h))
+                writer.write(last_rendered)
+                lv = result.get("raw_level", result.get("level"))
+                frames_log.append({
+                    "frame_idx": idx, "timestamp": round(ts, 3),
+                    "count": result.get("count"),
+                    "close_persons": result.get("close_persons"),
+                    "close_pairs": result.get("close_pairs"),
+                    "max_cluster": result.get("max_cluster"),
+                    "peak_local_density": result.get("peak_local_density"),
+                    "confidence": result.get("confidence"),
+                    "level": result.get("level"),
+                    "raw_level": lv,
+                    "level_brief": LEVEL_BRIEF.get(lv, lv),
+                    "level_text": LEVEL_TEXT.get(lv, lv),
+                    "level_short": {"none": "正常", "light": "轻", "medium": "中", "heavy": "重"}.get(lv, lv),
+                    "events": [{"level": e.level, "message": e.message} for e in evs],
+                })
+            else:
+                last_rendered = det.render(frame, result)
         idx += 1
     cap.release()
+    if writer is not None:
+        writer.release()
+        log_path = out_dir / f"{cam['id']}_frames.json"
+        log_path.write_text(json.dumps(frames_log, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 逐秒汇总（取 stride 后的帧）
+        counts: dict[str, int] = {}
+        for r in frames_log:
+            counts[r["level_brief"]] = counts.get(r["level_brief"], 0) + 1
+        peak = max(frames_log, key=lambda r: float(r.get("confidence") or 0.0)) if frames_log else {}
+        print(f"[ok]   {cam['id']}: frames={idx} stride={stride} processed={len(frames_log)} "
+              f"events={len(events)} 峰值置信度={peak.get('confidence')} "
+              f"峰值等级={peak.get('level_brief')} 分布={counts}")
+        print(f"       -> {writer_path.name} + {log_path.name}")
+        if last_rendered is not None:
+            cv2.imwrite(str(out_dir / f"{cam['id']}_last.png"), last_rendered)
+        return events
     if last_rendered is not None:
         out_img = out_dir / f"{cam['id']}_last.png"
         cv2.imwrite(str(out_img), last_rendered)
@@ -102,6 +163,64 @@ def run_video_detector(det, cam: dict, config: dict, notify: NotificationRules, 
         print(f"[ok]   {cam['id']}: frames={idx} stride={stride} events={len(events)} "
               f"last_confidence={(last_result or {}).get('confidence')} 等级={LEVEL_TEXT.get(lv, lv)} -> {out_img.name}")
     return events
+
+
+def run_video_file(path: str, config: dict, notify: NotificationRules, out_dir: Path,
+                   close: float | None = None, only: str | None = None) -> int:
+    """任意本地视频快速流程：不依赖 config.yaml 里的点位（自动整幅 ROI）。"""
+    video = Path(path)
+    if not video.is_absolute():
+        video = Path.cwd() / video
+    if not video.exists():
+        print(f"[skip] video not found: {video}")
+        return 1
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        print(f"[skip] cannot open video: {video}")
+        return 1
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    cap.release()
+    cam = {
+        "id": "cam_video_local",
+        "name": f"本地视频-{video.stem}",
+        "type": "crowd",
+        "source": str(video),
+        "imgsz": int(config.get("video_defaults", {}).get("imgsz", 1280)),
+        "conf": 0.15,
+        "pose_conf": 0.15,
+        "roi": [[0, 0], [w, 0], [w, h], [0, h]],
+        "area_m2": 25.0,
+        "dwell_frames": 2,
+        "cooldown_sec": 5.0,
+    }
+    if close is not None:
+        cam["crowding"] = {"close_distance_m": close}
+    det = CrowdDetector(cam, config, shared_models={})
+    # 读取后端阈值缓存（若前端/后端改过阈值，命令行也生效）
+    cache_path = out_dir / "thresholds_cache.json"
+    if cache_path.exists():
+        try:
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            if cache.get(cam["id"]):
+                det.threshold_provider = lambda cid, _c=cache: _c.get(cid)
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"== 本地视频模式: {video} ({w}x{h}, {fps:.1f}fps) ==")
+    events = run_video_detector(det, cam, config, notify, out_dir, annotated=True)
+    if events:
+        all_ev = []
+        for ev in events:
+            d = ev.to_dict()
+            d["targets"] = notify.targets(ev.level)
+            d["level_text"] = LEVEL_TEXT.get(ev.level, ev.level)
+            d["level_brief"] = LEVEL_BRIEF.get(ev.level, ev.level)
+            all_ev.append(d)
+        (out_dir / f"{cam['id']}_events.json").write_text(
+            json.dumps(all_ev, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"事件 {len(all_ev)} 条 -> {cam['id']}_events.json")
+    return 0
 
 
 def demo_dwell(config: dict, notify: NotificationRules | None = None) -> list[dict]:
@@ -175,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", default=None, help="只跑指定 camera id")
     ap.add_argument("--demo", action="store_true", help="先跑置信度分级/防抖演示")
     ap.add_argument("--close", type=float, default=None, help="临时覆盖 close_distance_m（米）")
+    ap.add_argument("--video", default=None, help="直接处理任意本地视频（自动整幅 ROI，输出标注视频+逐帧 JSON）")
     args = ap.parse_args(argv)
 
     config = load_config(args.config)
@@ -191,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
         demo_rows = demo_dwell(config, notify)
         (out_dir / "demo_dwell.json").write_text(
             json.dumps(demo_rows, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if args.video:
+        return run_video_file(args.video, config, notify, out_dir, close=args.close, only=args.only)
 
     # 读取后端阈值缓存（若 server.py 写入过，前端滑块调整的值优先）
     cache_path = out_dir / "thresholds_cache.json"
@@ -220,9 +343,12 @@ def main(argv: list[str] | None = None) -> int:
         is_img = src.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".webp")
         if ctype == "crowd":
             runner = run_image_detector if is_img else run_video_detector
+            if not is_img:
+                events = run_video_detector(det, cam, config, notify, out_dir, annotated=True)
+            else:
+                events = runner(det, cam, config, notify, out_dir)
         else:
-            runner = run_video_detector
-        events = runner(det, cam, config, notify, out_dir)
+            events = run_video_detector(det, cam, config, notify, out_dir)
         for ev in events:
             d = ev.to_dict()
             d["targets"] = notify.targets(ev.level)

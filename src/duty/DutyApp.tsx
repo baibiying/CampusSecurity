@@ -17,8 +17,22 @@ import {
   notifyOptions,
   type AlertThresholds,
   type ArmedWatch,
+  type CameraFrame,
   type LiveIncident,
 } from './live'
+import {
+  LIVE_CAMERA_IDS,
+  fetchCrowdStatus,
+  isLiveCamera,
+  liveFrameUrl,
+  liveStreamUrl,
+  pushThresholds,
+  statusHit,
+  statusIncident,
+  thresholdsFromStatus,
+  type CrowdStatus,
+  type LiveCameraId,
+} from './api'
 import { monitorFootage, placeFeeds } from './footage'
 import { EventGlyph, RealMap } from './RealMap'
 
@@ -39,6 +53,10 @@ export function DutyApp() {
   const [feedId, setFeedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
   const [filmOpen, setFilmOpen] = useState(true)
+  /** 实时视频点位（field-east / gym-east）的算法后端最新状态 */
+  const [liveStatus, setLiveStatus] = useState<Partial<Record<LiveCameraId, CrowdStatus>>>({})
+  const thresholdsSynced = useRef(false)
+  const pushTimer = useRef<number | null>(null)
 
   useEffect(() => {
     for (const clip of Object.values(monitorFootage)) {
@@ -53,10 +71,81 @@ export function DutyApp() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const { frames, incidents } = useMemo(
-    () => ingestFrames(armed, seq, campusCameras, Date.now(), thresholds),
-    [armed, seq, thresholds],
+  // 轮询后端：/status 会驱动后台逐帧分析（首次访问自动启动），返回等级/置信度/人数/通知对象
+  useEffect(() => {
+    let cancelled = false
+    const controller = new AbortController()
+    const poll = async () => {
+      const pairs = await Promise.all(
+        LIVE_CAMERA_IDS.map(async (id) => [id, await fetchCrowdStatus(id, controller.signal)] as const),
+      )
+      if (cancelled) return
+      const updates = pairs.filter((pair): pair is readonly [LiveCameraId, CrowdStatus] => pair[1] !== null)
+      if (!updates.length) return
+      setLiveStatus((prev) => {
+        const next = { ...prev }
+        for (const [id, status] of updates) next[id] = status
+        return next
+      })
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 800)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      controller.abort()
+    }
+  }, [])
+
+  // 首次拿到后端状态时，用后端的阈值/通知对象初始化前端滑块（两边显示一致）
+  useEffect(() => {
+    if (thresholdsSynced.current) return
+    const first = LIVE_CAMERA_IDS.map((id) => liveStatus[id]).find((item): item is CrowdStatus => Boolean(item))
+    if (!first) return
+    thresholdsSynced.current = true
+    setThresholds((current) => thresholdsFromStatus(first, current))
+  }, [liveStatus])
+
+  useEffect(
+    () => () => {
+      if (pushTimer.current) window.clearTimeout(pushTimer.current)
+    },
+    [],
   )
+
+  // 前端改阈值/通知对象：立即更新界面，稍后写回后端缓存（下一帧生效）
+  const changeThresholds = (next: AlertThresholds) => {
+    setThresholds(next)
+    if (pushTimer.current) window.clearTimeout(pushTimer.current)
+    pushTimer.current = window.setTimeout(() => {
+      for (const id of LIVE_CAMERA_IDS) void pushThresholds(id, next)
+    }, 300)
+  }
+
+  const { frames, incidents } = useMemo(() => {
+    const simulated = ingestFrames(armed, seq, campusCameras, Date.now(), thresholds)
+    const liveFrames = new Map<string, CameraFrame>()
+    const liveIncidents: LiveIncident[] = []
+    for (const camera of campusCameras) {
+      if (!isLiveCamera(camera.id)) continue
+      const status = liveStatus[camera.id]
+      const hit = statusHit(status)
+      liveFrames.set(camera.id, {
+        cameraId: camera.id,
+        seq,
+        at: status && status.updated_at > 0 ? Math.round(status.updated_at * 1000) : Date.now(),
+        recognition: hit,
+      })
+      if (status && hit) liveIncidents.push(statusIncident(camera, status, hit))
+    }
+    return {
+      frames: simulated.frames.map((frame) => liveFrames.get(frame.cameraId) ?? frame),
+      incidents: [
+        ...simulated.incidents.filter((item) => !isLiveCamera(item.cameraId)),
+        ...liveIncidents,
+      ],
+    }
+  }, [armed, seq, thresholds, liveStatus])
 
   useEffect(() => {
     setMonitor((current) => (current && incidents.some((item) => item.id === current.id) ? current : null))
@@ -64,8 +153,17 @@ export function DutyApp() {
   const frameOf = (id: string) => frames.find((frame) => frame.cameraId === id)
   const latest = frames[0]
 
+  const openLive = (cameraId: string) => {
+    setMonitor(null)
+    setFeedId(cameraId)
+  }
+
   const openFeed = (cameraId: string) => {
     setSelectedCam(cameraId)
+    if (isLiveCamera(cameraId)) {
+      openLive(cameraId)
+      return
+    }
     const incident = incidents.find((item) => item.cameraId === cameraId)
     if (incident) {
       setFeedId(null)
@@ -74,6 +172,21 @@ export function DutyApp() {
     }
     setMonitor(null)
     setFeedId(cameraId)
+  }
+
+  const openIncident = (incident: LiveIncident) => {
+    setSelectedCam(incident.cameraId)
+    if (isLiveCamera(incident.cameraId)) {
+      openLive(incident.cameraId)
+      return
+    }
+    setMonitor(incident)
+  }
+
+  /** 点地图上的摄像头圆点：实时视频点位直接打开带识别框的动态画面，其余仅选中 */
+  const pickCamera = (cameraId: string) => {
+    setSelectedCam(cameraId)
+    if (isLiveCamera(cameraId)) openLive(cameraId)
   }
 
   const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
@@ -192,8 +305,8 @@ export function DutyApp() {
             incidents={incidents}
             notify={thresholds.notify}
             tick={seq}
-            onPick={setSelectedCam}
-            onOpen={setMonitor}
+            onPick={pickCamera}
+            onOpen={openIncident}
           />
           {monitor || feedId ? null : (
             <div className="ticker">
@@ -204,7 +317,14 @@ export function DutyApp() {
             </div>
           )}
           {monitor ? <Monitor incident={monitor} onClose={() => setMonitor(null)} /> : null}
-          {!monitor && feedId ? (
+          {!monitor && feedId && isLiveCamera(feedId) ? (
+            <LiveFeed
+              cameraId={feedId}
+              status={liveStatus[feedId]}
+              onClose={() => setFeedId(null)}
+            />
+          ) : null}
+          {!monitor && feedId && !isLiveCamera(feedId) ? (
             <CameraFeed cameraId={feedId} onClose={() => setFeedId(null)} />
           ) : null}
         </section>
@@ -225,6 +345,7 @@ export function DutyApp() {
           <footer className="film">
             {campusCameras.map((camera) => {
               const hit = frameOf(camera.id)?.recognition
+              const live = isLiveCamera(camera.id)
               return (
                 <button
                   key={camera.id}
@@ -234,7 +355,16 @@ export function DutyApp() {
                   onClick={() => openFeed(camera.id)}
                 >
                   <div className={`feed-view ${hit?.kind ?? 'calm'}`}>
-                    <img src={placeFeeds[camera.placeId].src} alt="" />
+                    <img
+                      src={live ? liveFrameUrl(camera.id, seq) : placeFeeds[camera.placeId].src}
+                      alt=""
+                      onError={(event) => {
+                        // 后端未启动时退回对照画面，避免缩略图裂开
+                        const img = event.currentTarget
+                        const fallback = placeFeeds[camera.placeId].src
+                        if (live && img.getAttribute('src') !== fallback) img.src = fallback
+                      }}
+                    />
                     <i className="scan" />
                     <b>#{seq}</b>
                   </div>
@@ -250,7 +380,7 @@ export function DutyApp() {
       </div>
 
       {panel === 'threshold' ? (
-        <ThresholdDialog thresholds={thresholds} onChange={setThresholds} onClose={() => setPanel(null)} />
+        <ThresholdDialog thresholds={thresholds} onChange={changeThresholds} onClose={() => setPanel(null)} />
       ) : null}
 
       {panel === 'campus' ? (
@@ -388,6 +518,37 @@ function CameraFeed({ cameraId, onClose }: { cameraId: string; onClose: () => vo
       </header>
       <img src={feed.src} alt={feed.title} />
       <p>对照用的画面，不是永联校区此刻的信号。{feed.title}。</p>
+    </div>
+  )
+}
+
+function LiveFeed({
+  cameraId,
+  status,
+  onClose,
+}: {
+  cameraId: LiveCameraId
+  status?: CrowdStatus
+  onClose: () => void
+}) {
+  const camera = campusCameras.find((item) => item.id === cameraId)
+  const grade = status?.has_alert ? status.grade : null
+  return (
+    <div className="monitor">
+      <header>
+        <strong>{camera?.name ?? cameraId}</strong>
+        <button type="button" onClick={onClose}>
+          关
+        </button>
+      </header>
+      <img src={liveStreamUrl(cameraId)} alt={`${camera?.name ?? cameraId}实时识别画面`} />
+      <p>
+        {status
+          ? `实时识别画面：${status.count ?? 0} 人，置信度 ${Math.round((status.confidence ?? 0) * 100)}%，${
+              grade ? `${grade}级预警` : '当前正常'
+            }${status.targets?.length ? ` · 通知${status.targets.join('、')}` : ''}`
+          : '实时识别画面加载中…'}
+      </p>
     </div>
   )
 }

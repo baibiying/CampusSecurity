@@ -25,7 +25,7 @@ import numpy as np
 
 from .common import (LEVEL_CN, LEVEL_COLORS, Event, point_in_polygon, put_text,
                      resolve_path)
-from .crowding import (LEVEL_BRIEF, LEVEL_TEXT, compute_crowding, resolve_params)
+from .crowding import (LEVEL_BRIEF, LEVEL_SHORT, LEVEL_TEXT, compute_crowding, resolve_params)
 
 # COCO 17 关键点骨架连线
 SKELETON = [
@@ -224,6 +224,7 @@ class CrowdDetector:
             "dwell": self._dwell,
             "close_persons": crowding["close_persons"],
             "close_pairs": crowding["close_pairs"],
+            "nn_pairs": crowding.get("nn_pairs", []),
             "close_ratio": crowding["close_ratio"],
             "max_cluster": crowding["max_cluster"],
             "clusters": crowding["clusters"],
@@ -231,6 +232,7 @@ class CrowdDetector:
             "peak_local_density": crowding["peak_local_density"],
             "mean_local_density": crowding["mean_local_density"],
             "peak_person_index": crowding.get("peak_person_index", -1),
+            "spread_m": crowding.get("spread_m", 0.0),
             "median_nn_m": crowding["median_nn_m"],
             "min_nn_m": crowding["min_nn_m"],
             "scores": crowding["scores"],
@@ -339,4 +341,125 @@ class CrowdDetector:
             cv2.line(canvas, (x, bar_y - 3), (x, bar_y + bar_h + 3), (200, 200, 200), 1)
         if lv_raw != "none":
             cv2.rectangle(canvas, (4, 4), (w - 5, 100), color, 3)
+        return canvas
+
+    # ------------------------------------------------------------------
+    def render_overlay(self, frame: np.ndarray, result: dict) -> np.ndarray:
+        """在原始视频帧上实时标注（非脱敏视图，供本地视频演示/前端画面）：
+
+        - 人身：检测框（过近的人红框，其余绿框）+ 姿态骨架（有 keypoints 时）
+        - 人头：检测框顶部的人头圆标 + 编号
+        - 人与人间距：每条连线标注米制距离；<= close_distance_m 的过近对用粗红线，
+          其余用细青线（每个人连向最近邻，画面不糊）
+        - 顶部面板：人数 / 置信度 / 等级(轻/中/重) / 过近人数 / 连片 / 局部密度 + 置信度条
+        """
+        h, w = frame.shape[:2]
+        canvas = frame.copy()
+        level = result.get("level", "none")
+        lv_raw = result.get("raw_level", level)
+        color = LEVEL_COLORS.get(lv_raw, LEVEL_COLORS["none"])
+
+        # ROI
+        if self.roi is not None:
+            cv2.polylines(canvas, [self.roi.astype(np.int32)], True, (120, 120, 120), 1, cv2.LINE_AA)
+
+        persons = result.get("persons", []) or []
+        close_pairs = result.get("close_pairs", []) or []
+        close_ids: set[int] = set()
+        for pair in close_pairs:
+            close_ids.add(int(pair[0]))
+            close_ids.add(int(pair[1]))
+        close_set = {(min(int(a), int(b)), max(int(a), int(b))) for a, b, _ in close_pairs}
+
+        def _foot(p):
+            return p.get("foot") or [(p["box"][0] + p["box"][2]) / 2.0, p["box"][3]]
+
+        # 1) 人与人间距连线：先画非过近的最近邻线（细青线），再画过近线（粗红线）
+        nn_pairs = result.get("nn_pairs", []) or []
+        for a_i, b_i, d_m in nn_pairs:
+            if (int(a_i), int(b_i)) in close_set:
+                continue
+            if 0 <= a_i < len(persons) and 0 <= b_i < len(persons):
+                a, b = _foot(persons[a_i]), _foot(persons[b_i])
+                pa, pb = (int(a[0]), int(a[1])), (int(b[0]), int(b[1]))
+                cv2.line(canvas, pa, pb, (255, 200, 120), 1, cv2.LINE_AA)
+                mx, my = (pa[0] + pb[0]) // 2, (pa[1] + pb[1]) // 2
+                cv2.putText(canvas, f"{d_m:.1f}m", (mx, my), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.42, (255, 230, 160), 1, cv2.LINE_AA)
+        for pair in close_pairs:
+            i, j = int(pair[0]), int(pair[1])
+            d_m = float(pair[2]) if len(pair) > 2 else 0.0
+            if 0 <= i < len(persons) and 0 <= j < len(persons):
+                a, b = _foot(persons[i]), _foot(persons[j])
+                pa, pb = (int(a[0]), int(a[1])), (int(b[0]), int(b[1]))
+                cv2.line(canvas, pa, pb, (40, 40, 255), 2, cv2.LINE_AA)
+                mx, my = (pa[0] + pb[0]) // 2, (pa[1] + pb[1]) // 2
+                cv2.putText(canvas, f"{d_m:.2f}m", (mx + 2, my - 2), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.48, (40, 40, 255), 2, cv2.LINE_AA)
+
+        # 2) 人头 + 人身 + 骨架
+        for i, p in enumerate(persons):
+            x1, y1, x2, y2 = [int(v) for v in p["box"]]
+            is_close = i in close_ids
+            box_color = (40, 40, 255) if is_close else (60, 220, 60)
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), box_color, 2 if is_close else 1)
+            # 人头：头顶中心画圆（用姿态关键点 0/1/2 若有效，否则用检测框顶部）
+            head = p.get("head") or [(x1 + x2) / 2.0, float(y1)]
+            bw, bh = max(8, x2 - x1), max(8, y2 - y1)
+            hr = max(4, min(bw, bh) // 4)
+            hx, hy = int(head[0]), int(head[1]) + hr
+            kp = p.get("keypoints")
+            if kp is not None and len(kp) == 17 and kp[0][0] > 0 and kp[0][1] > 0:
+                hx, hy = int(kp[0][0]), int(kp[0][1])
+            cv2.circle(canvas, (hx, hy), hr, (0, 220, 255), 2, cv2.LINE_AA)
+            cv2.circle(canvas, (hx, hy), 2, (0, 220, 255), -1)
+            # 骨架（火柴人叠加在真人身上）
+            if kp is not None and len(kp) == 17:
+                for a, b in SKELETON:
+                    if kp[a][0] > 0 and kp[b][0] > 0 and kp[a][1] > 0 and kp[b][1] > 0:
+                        cv2.line(canvas, (int(kp[a][0]), int(kp[a][1])),
+                                 (int(kp[b][0]), int(kp[b][1])), (220, 255, 220), 1, cv2.LINE_AA)
+                for x, y in kp:
+                    if x > 0 and y > 0:
+                        cv2.circle(canvas, (int(x), int(y)), 2, (220, 255, 220), -1)
+            # 落脚点
+            fx, fy = _foot(p)
+            cv2.circle(canvas, (int(fx), int(fy)), 3, box_color, -1)
+            # 编号
+            label = f"#{i + 1}"
+            cv2.putText(canvas, label, (x1, max(14, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45, (40, 40, 255) if is_close else (60, 220, 60), 1, cv2.LINE_AA)
+
+        # 3) 峰值局部密度标记
+        pk_idx = result.get("peak_person_index", -1)
+        peak_d = float(result.get("peak_local_density", 0.0) or 0.0)
+        if 0 <= pk_idx < len(persons) and peak_d > 0:
+            fx, fy = _foot(persons[pk_idx])
+            cv2.drawMarker(canvas, (int(fx), int(fy)), (0, 165, 255), cv2.MARKER_CROSS, 16, 2)
+            cv2.circle(canvas, (int(fx), int(fy)), 14, (0, 165, 255), 2, cv2.LINE_AA)
+
+        # 4) 顶部半透明信息面板
+        panel_h = 112
+        overlay = canvas.copy()
+        cv2.rectangle(overlay, (0, 0), (w, panel_h), (20, 20, 20), -1)
+        cv2.addWeighted(overlay, 0.65, canvas, 0.35, 0, canvas)
+        canvas = put_text(canvas, f"{self.name}  [实时人群距离监控]", (12, 8), (255, 255, 255), 20)
+        lv_short = LEVEL_SHORT.get(lv_raw, lv_raw)
+        info = (f"人数: {result.get('count', 0)}   置信度: {result.get('confidence', 0):.2f}   "
+                f"等级: {LEVEL_BRIEF.get(lv_raw, lv_raw)}({lv_short})   过近: {result.get('close_persons', 0)} "
+                f"(<= {result.get('params', {}).get('close_distance_m', 0):.1f}m)   连片: {result.get('max_cluster', 0)}   "
+                f"局部密度: {peak_d:.1f} 人/m²")
+        canvas = put_text(canvas, info, (12, 38), color, 20)
+        conf = float(result.get("confidence", 0.0) or 0.0)
+        bar_x, bar_y, bar_w, bar_h = 12, 78, min(w - 24, 520), 14
+        cv2.rectangle(canvas, (bar_x, bar_y), (bar_x + bar_w, bar_y + bar_h), (100, 100, 100), 1)
+        cv2.rectangle(canvas, (bar_x + 1, bar_y + 1),
+                      (bar_x + 1 + int((bar_w - 2) * max(0.0, min(1.0, conf))), bar_y + bar_h - 1), color, -1)
+        th = result.get("thresholds", {}) or {}
+        for lv, tx in (("light", 0.35), ("medium", 0.55), ("heavy", 0.80)):
+            val = float(th.get(lv, tx))
+            x = bar_x + int(bar_w * max(0.0, min(1.0, val)))
+            cv2.line(canvas, (x, bar_y - 3), (x, bar_y + bar_h + 3), (210, 210, 210), 1)
+        if lv_raw != "none":
+            cv2.rectangle(canvas, (3, 3), (w - 4, panel_h - 2), color, 4)
         return canvas

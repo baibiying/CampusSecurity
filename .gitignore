@@ -19,4 +19,6 @@ algo/data/frames/
 algo/data/samples/
 algo/data/*.downloading
 
+# 本地视频素材（algo/data/videos/ 下的演示视频体积小，随仓库提交，不再忽略）
+
 algo/data/攀爬目标检测数据集/

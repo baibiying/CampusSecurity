@@ -75,6 +75,63 @@ cameras:
       shoulder_width_m: 0.45
       scale_mode: width
 
+  # ========== 踩踏 / 人员密集（前端两路监控点位接入） ==========
+  # id 与前端 src/duty/model.ts 的摄像头 id 一致（`${place.id}-${facing}`）：
+  #   field-east = 操场西看台 · 东（crowd_1.mp4）
+  #   gym-east   = 体育馆门口 · 东（crowd_2.mp4）
+  # 前端点击这两路监控时，通过 /api/crowd/cameras/<id>/mjpeg 播放叠加了检测框、
+  # 骨架、人头与距离连线的实时画面，并轮询 /analyze 的结果驱动地图预警。
+  - id: field-east
+    name: "操场西看台 · 东"
+    type: crowd
+    source: data/videos/crowd/crowd_1.mp4
+    imgsz: 1920          # 源视频 2032x1080，放大输入分辨率召回远处/模糊的小目标
+    conf: 0.10           # 人群密集且目标小，降低检测阈值
+    pose_conf: 0.12
+    roi: [[0, 0], [2032, 0], [2032, 1080], [0, 1080]]
+    area_m2: 100.0       # 仅用于展示平均密度，不参与判定
+    dwell_frames: 2
+    cooldown_sec: 5.0
+    crowding:
+      close_distance_m: 0.6
+      shoulder_width_m: 0.45
+      scale_mode: width
+
+  - id: gym-east
+    name: "体育馆门口 · 东"
+    type: crowd
+    source: data/videos/crowd/crowd_2.mp4
+    imgsz: 1920
+    conf: 0.10
+    pose_conf: 0.12
+    roi: [[0, 0], [2032, 0], [2032, 1080], [0, 1080]]
+    area_m2: 80.0
+    dwell_frames: 2
+    cooldown_sec: 5.0
+    crowding:
+      close_distance_m: 0.6
+      shoulder_width_m: 0.45
+      scale_mode: width
+
+  # ========== 踩踏 / 人员密集（本地视频输入，无实时流时演示用） ==========
+  # 直接读本地视频逐帧处理：在基础视频上画人与人间距/头身/骨架，实时算置信度，
+  # 输出 <id>_annotated.mp4 + <id>_frames.json（每帧含 level / level_brief 轻中重）
+  - id: cam_crowd_local
+    name: "本地视频-人群密集演示"
+    type: crowd
+    source: data/videos/crowd/crowd_demo.webm   # 放进 algo/data/videos/crowd/ 的任意本地视频
+    imgsz: 1280
+    conf: 0.15
+    pose_conf: 0.15
+    roi: [[0, 0], [720, 0], [720, 1280], [0, 1280]]  # 换成其他分辨率视频时同步改（或 CLI 用 --video）
+    area_m2: 25.0
+    dwell_frames: 2       # 连续 2 帧才确认（防单帧抖动）
+    cooldown_sec: 5.0
+    crowding:
+      close_distance_m: 0.6
+      shoulder_width_m: 0.45
+      scale_mode: width
+
   # ========== 翻墙 / 翻越围栏（第三视角监控） ==========
   # 待用户提供第三视角翻墙数据集后接入：
   # - 监控必须是固定机位第三视角（能看到完整墙体/围墙线和人体全身），不能用第一视角素材
