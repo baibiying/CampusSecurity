@@ -1,0 +1,2 @@
+# Preserve the upstream OpenStudio(R) source bytes verified by model.py.
+public/building-study/sources/*.osm -text whitespace=-blank-at-eof
