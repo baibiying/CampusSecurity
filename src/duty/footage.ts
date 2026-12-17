@@ -32,3 +32,10 @@ export const monitorFootage: Record<
     gif: '/footage/gate-guard.png?v=2',
   },
 }
+
+/** 玩手机单独用柜台前的画面。传来的是一帧，不是会动的片段。 */
+export const guardPhoneFootage = {
+  title: '柜台前的保安',
+  detail: '保安站在柜台前，手里拿着手机。',
+  gif: '/footage/guard-phone.png?v=1',
+}

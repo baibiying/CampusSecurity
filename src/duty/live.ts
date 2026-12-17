@@ -28,7 +28,7 @@ export interface CameraFrame {
 
 export type AlertGrade = '轻' | '中' | '重'
 
-export const notifyOptions = ['保安', '学校领导', '120'] as const
+export const notifyOptions = ['保安', '学校安全负责人', '120'] as const
 
 export type NotifyWho = (typeof notifyOptions)[number]
 
@@ -38,7 +38,7 @@ export interface NotifyTargets {
   重: NotifyWho[]
 }
 
-export const defaultNotify: NotifyTargets = { 轻: ['保安'], 中: ['学校领导'], 重: ['120'] }
+export const defaultNotify: NotifyTargets = { 轻: ['保安'], 中: ['学校安全负责人'], 重: ['120'] }
 
 export function notifyLabel(who: readonly string[]) {
   return who.length ? who.join('、') : '未填写'
@@ -49,6 +49,16 @@ export function alertNotice(grade: AlertGrade, notify: NotifyTargets) {
   if (grade === '重') return { grade, who, tone: 'heavy' as const }
   if (grade === '中') return { grade, who, tone: 'mid' as const }
   return { grade, who, tone: 'light' as const }
+}
+
+export type Handling = '待通知' | '已通知' | '处理中'
+
+/** 识别之后先通知，再进入处理。时间是演示用的，不是真实派单。 */
+export function incidentHandling(startedAt: number, now: number): Handling {
+  const age = Math.max(0, now - startedAt)
+  if (age < 20_000) return '待通知'
+  if (age < 60_000) return '已通知'
+  return '处理中'
 }
 
 /**

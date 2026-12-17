@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { facingLabel, guardLabel, kindLabel, type CameraDef, type GuardBehavior, type IncidentKind } from './model'
-import { alertNotice, crowdLayers, formatClock, formatDuration, placeFromGate, type LiveIncident, type NotifyTargets } from './live'
+import { alertNotice, crowdLayers, formatClock, formatDuration, incidentHandling, placeFromGate, type LiveIncident, type NotifyTargets } from './live'
 
 interface View {
   lng: number
@@ -240,6 +240,7 @@ export function RealMap({
               radius={radius}
               incident={incident}
               tick={tick}
+              notify={notify}
               onShow={showIncident}
               onHide={hideIncident}
               onOpen={open}
@@ -255,6 +256,7 @@ export function RealMap({
               radius={radius}
               incident={incident}
               tick={tick}
+              notify={notify}
               onShow={showIncident}
               onHide={hideIncident}
               onOpen={open}
@@ -267,6 +269,7 @@ export function RealMap({
             left={pos.left}
             top={pos.top}
             incident={incident}
+            notify={notify}
             onShow={showIncident}
             onHide={hideIncident}
             onOpen={open}
@@ -326,6 +329,7 @@ function FireMark({
   radius,
   incident,
   tick,
+  notify,
   onShow,
   onHide,
   onOpen,
@@ -335,6 +339,7 @@ function FireMark({
   radius: number
   incident: LiveIncident
   tick: number
+  notify: NotifyTargets
   onShow: (id: string) => void
   onHide: () => void
   onOpen: () => void
@@ -384,6 +389,8 @@ function FireMark({
       <em className="incident-label" style={{ top: -(glow + 18) }}>
         <EventGlyph kind="fire" />
         置信度 {Math.round(incident.confidence * 100)}%
+        <GradeChip grade={incident.grade} />
+        <StatusChip incident={incident} notify={notify} />
       </em>
       <HitZone radius={glow} label="纵火详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
@@ -396,6 +403,7 @@ function CrushMark({
   radius,
   incident,
   tick,
+  notify,
   onShow,
   onHide,
   onOpen,
@@ -405,6 +413,7 @@ function CrushMark({
   radius: number
   incident: LiveIncident
   tick: number
+  notify: NotifyTargets
   onShow: (id: string) => void
   onHide: () => void
   onOpen: () => void
@@ -443,6 +452,8 @@ function CrushMark({
       <em className="incident-label" style={{ top: crowd + 16 }}>
         <EventGlyph kind="crush" />
         置信度 {Math.round(incident.confidence * 100)}%
+        <GradeChip grade={incident.grade} />
+        <StatusChip incident={incident} notify={notify} />
       </em>
       <HitZone radius={crowd} label="踩踏详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
@@ -515,6 +526,7 @@ function GuardMark({
   left,
   top,
   incident,
+  notify,
   onShow,
   onHide,
   onOpen,
@@ -522,6 +534,7 @@ function GuardMark({
   left: number
   top: number
   incident: LiveIncident
+  notify: NotifyTargets
   onShow: (id: string) => void
   onHide: () => void
   onOpen: () => void
@@ -550,10 +563,25 @@ function GuardMark({
       <em className="incident-label">
         <EventGlyph kind="guard" guard={incident.guard} />
         置信度 {Math.round(incident.confidence * 100)}%
+        <GradeChip grade={incident.grade} />
+        <StatusChip incident={incident} notify={notify} />
       </em>
       <HitZone radius={52} label="安保异常详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
   )
+}
+
+function GradeChip({ grade }: { grade: LiveIncident['grade'] }) {
+  const tone = grade === '重' ? 'heavy' : grade === '中' ? 'mid' : 'light'
+  return <i className={`deal ${tone}`}> · {grade}</i>
+}
+
+function StatusChip({ incident, notify }: { incident: LiveIncident; notify: NotifyTargets }) {
+  const status = incidentHandling(incident.startedAt, incident.updatedAt)
+  const tone = status === '待通知' ? 'wait' : status === '已通知' ? 'told' : 'work'
+  const who = alertNotice(incident.grade, notify).who
+  const text = status === '处理中' ? `${who}处理中` : `${status}${who}`
+  return <i className={`deal ${tone}`}> · {text}</i>
 }
 
 function HitZone({
@@ -638,6 +666,7 @@ function EventCard({
   const where = placeFromGate(incident.lng, incident.lat)
   const layers = crowdLayers(incident.people)
   const notice = alertNotice(incident.grade, notify)
+  const status = incidentHandling(incident.startedAt, incident.updatedAt)
   const area = Math.round(Math.PI * incident.spreadMeters * incident.spreadMeters)
   const shift = [
     where.east === 0 ? '' : `${where.east > 0 ? '偏东' : '偏西'} ${Math.abs(where.east)} 米`,
@@ -696,9 +725,13 @@ function EventCard({
             <dd>{guardLabel(incident.guard)}</dd>
           </>
         )}
+        <dt>状态</dt>
+        <dd className={`tone ${status === '待通知' ? 'wait' : status === '已通知' ? 'told' : 'work'}`}>
+          {status === '待通知' ? `尚未通知${notice.who}` : status === '已通知' ? `已通知${notice.who}` : `${notice.who}正在处理`}
+        </dd>
         <dt>等级</dt>
-        <dd>
-          {notice.grade} · 通知{notice.who}
+        <dd className={`tone ${notice.tone}`}>
+          {notice.grade}
         </dd>
         <dt>来源</dt>
         <dd>

@@ -14,6 +14,7 @@ import {
 } from './model'
 import {
   defaultThresholds,
+  incidentHandling,
   ingestFrames,
   notifyOptions,
   type AlertThresholds,
@@ -23,49 +24,52 @@ import {
 } from './live'
 import {
   CROWD_CAMERA_IDS,
+  GUARD_CAMERA_IDS,
   LIVE_CAMERA_IDS,
   fetchCrowdStatus,
   isLiveCamera,
   liveFrameUrl,
   liveStreamUrl,
   pushThresholds,
-  setCrowdScenario,
+  setScenario,
   statusHit,
   statusIncident,
   thresholdsFromStatus,
   type CrowdScenario,
   type CrowdStatus,
+  type GuardScenario,
   type LiveCameraId,
 } from './api'
-import { monitorFootage, placeFeeds } from './footage'
+import { guardPhoneFootage, monitorFootage, placeFeeds } from './footage'
+import { roleLabel, type ViewRole } from './month'
+import { MonthPage } from './MonthPage'
+import { Login } from './Login'
 import { EventGlyph, RealMap } from './RealMap'
 
 export function DutyApp() {
-  const [armed, setArmed] = useState<ArmedWatch[]>(() => {
-    const startedAt = Date.now()
-    return [
-      { cameraId: 'fire-sample', kind: 'fire', sinceSeq: 0, startedAt },
-      { cameraId: 'field-west', kind: 'crush', sinceSeq: 0, startedAt },
-      { cameraId: 'gate-south', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
-    ]
-  })
+  const [armed, setArmed] = useState<ArmedWatch[]>([])
   const [seq, setSeq] = useState(1)
   const [selectedCam, setSelectedCam] = useState('teach-south')
   const [panel, setPanel] = useState<null | 'campus' | 'threshold'>(null)
+  const [view, setView] = useState<'map' | 'month'>('map')
+  const [role, setRole] = useState<ViewRole | null>(null)
   const [thresholds, setThresholds] = useState<AlertThresholds>(defaultThresholds)
   const [monitor, setMonitor] = useState<LiveIncident | null>(null)
   const [feedId, setFeedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ kind: IncidentKind; guard?: GuardBehavior; placeId: string | null } | null>(null)
   const [filmOpen, setFilmOpen] = useState(true)
-  /** 实时视频点位（field-east / gym-east）的算法后端最新状态 */
+  /** 实时视频点位（field-east / gym-east / gate-south / fire-sample）的算法后端最新状态 */
   const [liveStatus, setLiveStatus] = useState<Partial<Record<LiveCameraId, CrowdStatus>>>({})
   const thresholdsSynced = useRef(false)
   const pushTimer = useRef<number | null>(null)
-  /** 已同步给后端的人员密集演示模式（normal / crush），未变化不重复 PUT */
-  const scenarioRef = useRef<Partial<Record<LiveCameraId, CrowdScenario>>>({})
+  /** 已同步给后端的人员密集/安保演示模式（normal / crush / absent / phone），未变化不重复 PUT */
+  const scenarioRef = useRef<Partial<Record<LiveCameraId, CrowdScenario | GuardScenario>>>({})
+  const [resolved, setResolved] = useState(0)
+  const armedRef = useRef(armed)
+  armedRef.current = armed
 
   useEffect(() => {
-    for (const clip of Object.values(monitorFootage)) {
+    for (const clip of [...Object.values(monitorFootage), guardPhoneFootage]) {
       if (!clip.gif) continue
       const img = new Image()
       img.src = clip.gif
@@ -111,7 +115,18 @@ export function DutyApp() {
         : 'normal'
       if (scenarioRef.current[id] === mode) continue
       scenarioRef.current[id] = mode
-      void setCrowdScenario(id, mode)
+      void setScenario(id, mode)
+    }
+  }, [armed])
+
+  // 模拟识别事件选了安保异常的实时点位：切换后端的安保演示视频（absent 不在岗 / phone 玩手机）；未选时保持 normal 在岗
+  useEffect(() => {
+    for (const id of GUARD_CAMERA_IDS) {
+      const watch = armed.find((item) => item.cameraId === id && item.kind === 'guard')
+      const mode: GuardScenario = watch?.guard === 'phone' ? 'phone' : watch?.guard === 'absent' ? 'absent' : 'normal'
+      if (scenarioRef.current[id] === mode) continue
+      scenarioRef.current[id] = mode
+      void setScenario(id, mode)
     }
   }, [armed])
 
@@ -201,6 +216,10 @@ export function DutyApp() {
 
   const openIncident = (incident: LiveIncident) => {
     setSelectedCam(incident.cameraId)
+    if (incident.cameraId === 'fire-sample') {
+      setMonitor(incident)
+      return
+    }
     if (isLiveCamera(incident.cameraId)) {
       openLive(incident.cameraId)
       return
@@ -216,9 +235,11 @@ export function DutyApp() {
 
   const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
     setSelectedCam(cameraId)
+    const on = armedRef.current.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
+    if (on) setResolved((count) => count + 1)
     setArmed((prev) => {
-      const on = prev.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
-      if (on) return prev.filter((item) => item.cameraId !== cameraId)
+      const active = prev.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
+      if (active) return prev.filter((item) => item.cameraId !== cameraId)
       return [
         ...prev.filter((item) => item.cameraId !== cameraId),
         { cameraId, kind, guard, sinceSeq: seq, startedAt: Date.now() },
@@ -226,13 +247,18 @@ export function DutyApp() {
     })
   }
 
+  if (!role) return <Login onLogin={setRole} />
+
   return (
-    <div className={`duty ${filmOpen ? '' : 'film-shut'}`}>
+    <div className={`duty ${filmOpen ? '' : 'film-shut'} ${view === 'month' ? 'show-month' : ''}`}>
       <header className="duty-top">
-        <div className="duty-title">
-          <strong>校园安防实况</strong>
-          <span>南丰小学永联校区 · 监控画面实时接入</span>
+        <div className="duty-lead">
+          <div className="duty-title">
+            <strong>校园安防实况</strong>
+            <span>南丰小学永联校区 · 监控画面实时接入</span>
+          </div>
         </div>
+        <div className="duty-rest">
         <div className="kind-picks">
           <span>模拟识别事件</span>
           {eventKinds.map((item) => {
@@ -260,16 +286,38 @@ export function DutyApp() {
           })}
         </div>
         <div className="duty-stats">
-          <b>{campusCameras.length + 1}</b> 路在传（含火情演示）
-          <b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件
-          <span>已接收 {seq * (campusCameras.length + 1)} 帧</span>
+          <span className="stat cams"><b>{campusCameras.length + 1}</b> 路在传（含火情演示）</span>
+          <span className={`stat${incidents.length ? ' hot' : ''}`}><b className={incidents.length ? 'hot' : ''}>{incidents.length}</b> 起事件</span>
+          <span className="stat wait"><b className="wait">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '待通知').length}</b> 待通知</span>
+          <span className="stat told"><b className="told">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '已通知').length}</b> 已通知</span>
+          <span className="stat work"><b className="work">{incidents.filter((item) => incidentHandling(item.startedAt, item.updatedAt) === '处理中').length}</b> 处理中</span>
+          <span className="stat done"><b className="done">{resolved}</b> 已解决</span>
+          <span className="stat frames">已接收 {seq * (campusCameras.length + 1)} 帧</span>
         </div>
         <div className="duty-actions">
+          <button type="button" className={view === 'month' ? 'on' : ''} onClick={() => setView((current) => (current === 'month' ? 'map' : 'month'))}>
+            月度汇总
+          </button>
           <button type="button" onClick={() => setPanel('threshold')}>
             通知门槛
           </button>
           <button type="button" onClick={() => setPanel('campus')}>
             校园概况
+          </button>
+        </div>
+        </div>
+        <div className="whoami">
+          <span>{roleLabel(role)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setRole(null)
+              setPanel(null)
+              setDraft(null)
+              setView('map')
+            }}
+          >
+            退出
           </button>
         </div>
         {draft ? (
@@ -320,6 +368,10 @@ export function DutyApp() {
         ) : null}
       </header>
 
+      {view === 'month' ? (
+        <MonthPage role={role} onBack={() => setView('map')} />
+      ) : (
+      <>
       <div className="duty-body">
         <section className="stage">
           <RealMap
@@ -403,6 +455,8 @@ export function DutyApp() {
           </footer>
         ) : null}
       </div>
+      </>
+      )}
 
       {panel === 'threshold' ? (
         <ThresholdDialog thresholds={thresholds} onChange={changeThresholds} onClose={() => setPanel(null)} />
@@ -413,6 +467,10 @@ export function DutyApp() {
           <div className="dialog wide" onClick={(event) => event.stopPropagation()}>
             <h3>南丰小学永联校区</h3>
             <p>张家港市南丰镇永联路 288 号。2014 年秋新校舍启用，由南丰镇和永联村共同建设。</p>
+            <figure className="campus-plan">
+              <img src="/campus/yonglian-plan.jpg" alt="南丰小学永联校区总平面" />
+              <figcaption>校园总平面</figcaption>
+            </figure>
             <div className="campus-grid">
               {campusFacts.map((item) => (
                 <div key={item.label}>
@@ -581,6 +639,7 @@ function LiveFeed({
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
   if (incident.kind === 'guard') {
     const behavior = guardLabel(incident.guard)
+    const clip = incident.guard === 'phone' ? guardPhoneFootage : monitorFootage.guard
     return (
       <div className="monitor">
         <header>
@@ -591,8 +650,8 @@ function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () =>
             关
           </button>
         </header>
-        <img src={monitorFootage.guard.gif} alt={monitorFootage.guard.title} />
-        <p>对照用的画面，不是永联校区此刻的信号。{monitorFootage.guard.detail}</p>
+        <img src={clip.gif} alt={clip.title} />
+        <p>对照用的画面，不是永联校区此刻的信号。{clip.detail}</p>
       </div>
     )
   }
