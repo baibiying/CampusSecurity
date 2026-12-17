@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { campusCameras, type CameraDef } from './model'
+import { guardLabel, kindLabel } from './model'
 import { alertNotice, crowdLayers, formatClock, formatDuration, placeFromGate, type LiveIncident, type NotifyTargets } from './live'
 
 interface View {
@@ -94,8 +95,16 @@ export function RealMap({
   const hovered = incidents.find((item) => item.id === hoverId) ?? null
   const hoveredPoint = hovered ? place(hovered.lng, hovered.lat) : null
   const mapRect = box.current?.getBoundingClientRect()
+  const anchorX = hoveredPoint && mapRect ? mapRect.left + hoveredPoint.left : 0
+  const anchorY = hoveredPoint && mapRect ? mapRect.top + hoveredPoint.top : 0
   const popStyle =
-    hoveredPoint && mapRect ? popupPosition(mapRect.left + hoveredPoint.left, mapRect.top + hoveredPoint.top) : null
+    hoveredPoint && mapRect
+      ? popupPosition(
+          anchorX,
+          anchorY,
+          hovered?.kind === 'guard' ? guardIconBounds(anchorX, anchorY, hovered.guard === 'phone') : undefined,
+        )
+      : null
 
   const onPointerDown = (event: PointerEvent) => {
     const target = event.target as HTMLElement | null
@@ -151,35 +160,49 @@ export function RealMap({
       {incidents.map((incident) => {
         const pos = place(incident.lng, incident.lat)
         const radius = metersToPx(incident.spreadMeters, incident.lat, zoom)
-        return incident.kind === 'fire' ? (
-          <FireMark
+        const open = () => {
+          setHoverId(null)
+          onOpen(incident)
+        }
+        if (incident.kind === 'fire') {
+          return (
+            <FireMark
+              key={incident.id}
+              left={pos.left}
+              top={pos.top}
+              radius={radius}
+              incident={incident}
+              tick={tick}
+              onShow={showIncident}
+              onHide={hideIncident}
+              onOpen={open}
+            />
+          )
+        }
+        if (incident.kind === 'crush') {
+          return (
+            <CrushMark
+              key={incident.id}
+              left={pos.left}
+              top={pos.top}
+              radius={radius}
+              incident={incident}
+              tick={tick}
+              onShow={showIncident}
+              onHide={hideIncident}
+              onOpen={open}
+            />
+          )
+        }
+        return (
+          <GuardMark
             key={incident.id}
             left={pos.left}
             top={pos.top}
-            radius={radius}
             incident={incident}
-            tick={tick}
             onShow={showIncident}
             onHide={hideIncident}
-            onOpen={() => {
-              setHoverId(null)
-              onOpen(incident)
-            }}
-          />
-        ) : (
-          <CrushMark
-            key={incident.id}
-            left={pos.left}
-            top={pos.top}
-            radius={radius}
-            incident={incident}
-            tick={tick}
-            onShow={showIncident}
-            onHide={hideIncident}
-            onOpen={() => {
-              setHoverId(null)
-              onOpen(incident)
-            }}
+            onOpen={open}
           />
         )
       })}
@@ -291,7 +314,7 @@ function FireMark({
         </span>
       ))}
       <em className="incident-label" style={{ top: -(glow + 18) }}>
-        纵火 · {incident.spreadMeters.toFixed(0)} 米
+        纵火 · 置信度 {Math.round(incident.confidence * 100)}%
       </em>
       <HitZone radius={glow} label="纵火详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
@@ -349,9 +372,85 @@ function CrushMark({
         </span>
       ))}
       <em className="incident-label" style={{ top: crowd + 16 }}>
-        踩踏 · {incident.people} 人
+        踩踏 · 置信度 {Math.round(incident.confidence * 100)}%
       </em>
       <HitZone radius={crowd} label="踩踏详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
+    </div>
+  )
+}
+
+export function GuardIcon({
+  className,
+  onOpen,
+  onShow,
+  onHide,
+}: {
+  className?: string
+  onOpen?: () => void
+  onShow?: () => void
+  onHide?: () => void
+}) {
+  return (
+    <img
+      className={className}
+      src="/footage/guard-icon.png"
+      alt={onOpen ? '打开监控画面' : ''}
+      role={onOpen ? 'button' : undefined}
+      draggable={false}
+      onPointerDown={onOpen ? (event) => event.stopPropagation() : undefined}
+      onMouseEnter={onShow}
+      onMouseLeave={onHide}
+      onClick={
+        onOpen
+          ? (event) => {
+              event.stopPropagation()
+              onOpen()
+            }
+          : undefined
+      }
+    />
+  )
+}
+
+function GuardMark({
+  left,
+  top,
+  incident,
+  onShow,
+  onHide,
+  onOpen,
+}: {
+  left: number
+  top: number
+  incident: LiveIncident
+  onShow: (id: string) => void
+  onHide: () => void
+  onOpen: () => void
+}) {
+  const phone = incident.guard === 'phone'
+  const behavior = guardLabel(incident.guard)
+  return (
+    <div className="incident" style={{ left, top }}>
+      <span className={`guard-zone ${phone ? 'phone' : 'absent'}`} />
+      {phone ? (
+        <GuardIcon
+          className="guard-person phone"
+          onOpen={onOpen}
+          onShow={() => onShow(incident.id)}
+          onHide={onHide}
+        />
+      ) : (
+        <GuardIcon
+          className="guard-person away"
+          onOpen={onOpen}
+          onShow={() => onShow(incident.id)}
+          onHide={onHide}
+        />
+      )}
+      <em className="incident-label">
+        {behavior} · 置信度 {Math.round(incident.confidence * 100)}%
+      </em>
+      <HitZone radius={52} label="安保异常详情" onShow={() => onShow(incident.id)} onHide={onHide} onOpen={onOpen} />
     </div>
   )
 }
@@ -387,12 +486,39 @@ function HitZone({
   )
 }
 
-function popupPosition(x: number, y: number) {
+function guardIconBounds(centerX: number, centerY: number, phone: boolean) {
+  if (phone) return { left: centerX - 32, top: centerY - 62, right: centerX + 32, bottom: centerY + 18 }
+  return { left: centerX + 2, top: centerY - 60, right: centerX + 78, bottom: centerY + 20 }
+}
+
+function popupPosition(x: number, y: number, avoid?: { left: number; top: number; right: number; bottom: number }) {
   const width = 260
   const height = 280
-  const left = x + 24 + width > window.innerWidth ? x - width - 20 : x + 24
-  const top = Math.min(Math.max(12, y - 36), window.innerHeight - height - 12)
-  return { left, top }
+  const margin = 8
+  if (!avoid) {
+    const left = x + 24 + width > window.innerWidth ? x - width - 20 : x + 24
+    const top = Math.min(Math.max(12, y - 36), window.innerHeight - height - 12)
+    return { left, top }
+  }
+  const gap = 16
+  const candidates = [
+    { left: avoid.left - width - gap, top: avoid.top },
+    { left: avoid.right + gap, top: avoid.top },
+    { left: avoid.left, top: avoid.bottom + gap },
+    { left: avoid.left, top: avoid.top - height - gap },
+  ]
+  const overlaps = (box: { left: number; top: number }) =>
+    box.left < avoid.right && box.left + width > avoid.left && box.top < avoid.bottom && box.top + height > avoid.top
+  const onScreen = (box: { left: number; top: number }) =>
+    box.left >= margin &&
+    box.top >= margin &&
+    box.left + width <= window.innerWidth - margin &&
+    box.top + height <= window.innerHeight - margin
+  const chosen = candidates.find((box) => onScreen(box) && !overlaps(box)) ?? candidates.find((box) => !overlaps(box)) ?? candidates[2]
+  return {
+    left: Math.min(Math.max(margin, chosen.left), Math.max(margin, window.innerWidth - width - margin)),
+    top: Math.min(Math.max(margin, chosen.top), Math.max(margin, window.innerHeight - height - margin)),
+  }
 }
 
 function EventCard({
@@ -426,7 +552,7 @@ function EventCard({
       onMouseEnter={() => onShow(incident.id)}
       onMouseLeave={onHide}
     >
-      <h3>{incident.kind === 'fire' ? '纵火' : '人员踩踏'}</h3>
+      <h3>{kindLabel(incident.kind)}</h3>
       <p className="where">
         {where.dir}
         {where.dist > 0 ? ` · 距正门约 ${where.dist} 米` : ''}
@@ -444,21 +570,30 @@ function EventCard({
         <dd>{formatDuration(incident.updatedAt - incident.startedAt)}</dd>
         {incident.kind === 'fire' ? (
           <>
-            <dt>火势</dt>
-            <dd>{Math.round(incident.severity * 100)}%</dd>
+            <dt>置信度</dt>
+            <dd>{Math.round(incident.confidence * 100)}%</dd>
             <dt>蔓延</dt>
             <dd>
               半径 {incident.spreadMeters.toFixed(0)} 米，约 {area} ㎡
             </dd>
           </>
-        ) : (
+        ) : incident.kind === 'crush' ? (
           <>
+            <dt>置信度</dt>
+            <dd>{Math.round(incident.confidence * 100)}%</dd>
             <dt>人群</dt>
             <dd>
               约 {incident.people} 人，{layers} 层堆叠
             </dd>
             <dt>范围</dt>
             <dd>半径 {incident.spreadMeters.toFixed(0)} 米</dd>
+          </>
+        ) : (
+          <>
+            <dt>置信度</dt>
+            <dd>{Math.round(incident.confidence * 100)}%</dd>
+            <dt>行为</dt>
+            <dd>{guardLabel(incident.guard)}</dd>
           </>
         )}
         <dt>等级</dt>

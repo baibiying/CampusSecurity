@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { campusCameras, campusFacts, campusView, incidentTriggers, type IncidentKind } from './model'
+import {
+  campusCameras,
+  campusFacts,
+  campusView,
+  guardLabel,
+  incidentTriggers,
+  kindLabel,
+  type GuardBehavior,
+  type IncidentKind,
+} from './model'
 import {
   alertNotice,
   crowdLayers,
@@ -14,7 +23,7 @@ import {
   type LiveIncident,
 } from './live'
 import { monitorFootage } from './footage'
-import { RealMap } from './RealMap'
+import { GuardIcon, RealMap } from './RealMap'
 
 export function DutyApp() {
   const [armed, setArmed] = useState<ArmedWatch[]>(() => {
@@ -22,6 +31,7 @@ export function DutyApp() {
     return [
       { cameraId: 'teach', kind: 'fire', sinceSeq: 0, startedAt },
       { cameraId: 'field', kind: 'crush', sinceSeq: 0, startedAt },
+      { cameraId: 'gate', kind: 'guard', guard: 'absent', sinceSeq: 0, startedAt },
     ]
   })
   const [seq, setSeq] = useState(1)
@@ -54,14 +64,14 @@ export function DutyApp() {
   const frameOf = (id: string) => frames.find((frame) => frame.cameraId === id)
   const latest = frames[0]
 
-  const toggle = (cameraId: string, kind: IncidentKind) => {
+  const toggle = (cameraId: string, kind: IncidentKind, guard?: GuardBehavior) => {
     setSelectedCam(cameraId)
     setArmed((prev) => {
-      const on = prev.some((item) => item.cameraId === cameraId && item.kind === kind)
+      const on = prev.some((item) => item.cameraId === cameraId && item.kind === kind && item.guard === guard)
       if (on) return prev.filter((item) => item.cameraId !== cameraId)
       return [
         ...prev.filter((item) => item.cameraId !== cameraId),
-        { cameraId, kind, sinceSeq: seq, startedAt: Date.now() },
+        { cameraId, kind, guard, sinceSeq: seq, startedAt: Date.now() },
       ]
     })
   }
@@ -91,15 +101,17 @@ export function DutyApp() {
       <div className="duty-body">
         <aside className="sim">
           <h3>监控接入</h3>
-          <p>六路画面一直在进。识别算法还没接，点一下等于这一路已经认出事件，后面的帧会继续改地图上的火势和人群。</p>
+          <p>六路画面一直在进。识别算法还没接，点一下等于这一路已经认出事件，后面的帧会继续改地图上的火势、人群和安保异常。</p>
           {incidentTriggers.map((item) => {
-            const on = armed.some((watch) => watch.cameraId === item.cameraId && watch.kind === item.kind)
+            const on = armed.some(
+              (watch) => watch.cameraId === item.cameraId && watch.kind === item.kind && watch.guard === item.guard,
+            )
             return (
               <button
                 key={item.label}
                 type="button"
                 className={on ? 'on' : ''}
-                onClick={() => toggle(item.cameraId, item.kind)}
+                onClick={() => toggle(item.cameraId, item.kind, item.guard)}
               >
                 {on ? `结束 · ${item.label}` : item.label}
               </button>
@@ -123,7 +135,7 @@ export function DutyApp() {
             <div className="ticker">
               最新帧 {latest ? new Date(latest.at).toLocaleTimeString('zh-CN', { hour12: false }) : ''} · 第 {seq} 帧
               {incidents.length
-                ? ` · ${incidents.map((item) => `${item.name}${item.kind === 'fire' ? '纵火' : '踩踏'}`).join('、')}`
+                ? ` · ${incidents.map((item) => `${item.name}${item.kind === 'guard' ? guardLabel(item.guard) : kindLabel(item.kind)}`).join('、')}`
                 : ' · 暂无事件'}
             </div>
           )}
@@ -139,7 +151,7 @@ export function DutyApp() {
           {incidents.length === 0 ? (
             <div className="inbox-empty">
               <strong>画面在传，还没有事件</strong>
-              <p>某一路认出纵火或踩踏后，出事地点会按后续帧变。</p>
+              <p>某一路认出纵火、踩踏或安保异常后，出事地点会按后续帧变。</p>
             </div>
           ) : (
             incidents.map((item) => {
@@ -147,7 +159,7 @@ export function DutyApp() {
               return (
               <article key={item.id} className="task">
                 <div className="task-top">
-                  <strong>{item.kind === 'fire' ? '纵火' : '人员踩踏'}</strong>
+                  <strong>{kindLabel(item.kind)}</strong>
                   <span>第 {item.frames} 帧</span>
                 </div>
                 <p className={`notice ${notice.tone}`}>
@@ -155,9 +167,12 @@ export function DutyApp() {
                 </p>
                 <p>
                   {item.name}
+                  {` · 置信度 ${Math.round(item.confidence * 100)}%`}
                   {item.kind === 'fire'
-                    ? ` · 火势 ${Math.round(item.severity * 100)}% · 蔓延 ${item.spreadMeters.toFixed(0)} 米`
-                    : ` · 约 ${item.people} 人 · 堆叠 ${crowdLayers(item.people)} 层 · 范围 ${item.spreadMeters.toFixed(0)} 米`}
+                    ? ` · 蔓延 ${item.spreadMeters.toFixed(0)} 米`
+                    : item.kind === 'crush'
+                      ? ` · 约 ${item.people} 人 · 堆叠 ${crowdLayers(item.people)} 层`
+                      : ` · ${guardLabel(item.guard)}`}
                 </p>
                 <p className="warn-line">
                   {formatClock(item.startedAt)} 开始 · 已持续 {formatDuration(item.updatedAt - item.startedAt)}
@@ -166,7 +181,7 @@ export function DutyApp() {
                   <button type="button" onClick={() => setMonitor(item)}>
                     看监控画面
                   </button>
-                  <button type="button" onClick={() => toggle(item.cameraId, item.kind)}>
+                  <button type="button" onClick={() => toggle(item.cameraId, item.kind, item.guard)}>
                     这路不再报
                   </button>
                 </div>
@@ -198,10 +213,15 @@ export function DutyApp() {
                     <Person />
                   </span>
                 ) : null}
+                {hit?.kind === 'guard' ? (
+                  <span className="feed-guard">
+                    <GuardIcon className="guard-icon" />
+                  </span>
+                ) : null}
               </div>
               <em>
                 {index + 1} {camera.name}
-                {hit ? (hit.kind === 'fire' ? ' · 纵火' : ' · 踩踏') : ' · 在传'}
+                {hit ? ` · ${hit.kind === 'guard' ? guardLabel(hit.guard) : kindLabel(hit.kind)}` : ' · 在传'}
               </em>
             </button>
           )
@@ -281,76 +301,47 @@ function ThresholdDialog({
           ))}
         </section>
         <section className="threshold-group">
-          <h4>纵火 · 看蔓延了几米</h4>
+          <h4>严重程度 · 模型置信度</h4>
           <p className="threshold">
             <span>
               轻
-              <b>不到 {thresholds.fireMid} 米</b>
+              <b>不到 {thresholds.confidenceMid}%</b>
             </span>
           </p>
           <label className="threshold mid">
             <span>
               中
-              <b>{thresholds.fireMid} 米</b>
+              <b>{thresholds.confidenceMid}%</b>
             </span>
             <input
               type="range"
-              min={2}
-              max={thresholds.fireHeavy - 1}
+              min={0}
+              max={100}
               step={1}
-              value={thresholds.fireMid}
-              onChange={(event) => onChange({ ...thresholds, fireMid: Number(event.target.value) })}
+              value={thresholds.confidenceMid}
+              onChange={(event) => {
+                const confidenceMid = Math.min(99, Number(event.target.value))
+                const confidenceHeavy = Math.max(thresholds.confidenceHeavy, confidenceMid + 1)
+                onChange({ ...thresholds, confidenceMid, confidenceHeavy })
+              }}
             />
           </label>
           <label className="threshold heavy">
             <span>
               重
-              <b>{thresholds.fireHeavy} 米</b>
+              <b>{thresholds.confidenceHeavy}%</b>
             </span>
             <input
               type="range"
-              min={thresholds.fireMid + 1}
-              max={9}
+              min={0}
+              max={100}
               step={1}
-              value={thresholds.fireHeavy}
-              onChange={(event) => onChange({ ...thresholds, fireHeavy: Number(event.target.value) })}
-            />
-          </label>
-        </section>
-        <section className="threshold-group">
-          <h4>踩踏 · 看这一处有多少人</h4>
-          <p className="threshold">
-            <span>
-              轻
-              <b>不到 {thresholds.crushMid} 人</b>
-            </span>
-          </p>
-          <label className="threshold mid">
-            <span>
-              中
-              <b>{thresholds.crushMid} 人</b>
-            </span>
-            <input
-              type="range"
-              min={6}
-              max={thresholds.crushHeavy - 2}
-              step={1}
-              value={thresholds.crushMid}
-              onChange={(event) => onChange({ ...thresholds, crushMid: Number(event.target.value) })}
-            />
-          </label>
-          <label className="threshold heavy">
-            <span>
-              重
-              <b>{thresholds.crushHeavy} 人</b>
-            </span>
-            <input
-              type="range"
-              min={thresholds.crushMid + 2}
-              max={24}
-              step={1}
-              value={thresholds.crushHeavy}
-              onChange={(event) => onChange({ ...thresholds, crushHeavy: Number(event.target.value) })}
+              value={thresholds.confidenceHeavy}
+              onChange={(event) => {
+                const confidenceHeavy = Math.max(1, Number(event.target.value))
+                const confidenceMid = Math.min(thresholds.confidenceMid, confidenceHeavy - 1)
+                onChange({ ...thresholds, confidenceMid, confidenceHeavy })
+              }}
             />
           </label>
         </section>
@@ -363,6 +354,23 @@ function ThresholdDialog({
 }
 
 function Monitor({ incident, onClose }: { incident: LiveIncident; onClose: () => void }) {
+  if (incident.kind === 'guard') {
+    const behavior = guardLabel(incident.guard)
+    return (
+      <div className="monitor">
+        <header>
+          <strong>
+            {incident.name} · {behavior}
+          </strong>
+          <button type="button" onClick={onClose}>
+            关
+          </button>
+        </header>
+        <img src={monitorFootage.guard.gif} alt={monitorFootage.guard.title} />
+        <p>对照用的画面，不是永联校区此刻的信号。{monitorFootage.guard.detail}</p>
+      </div>
+    )
+  }
   const clip = monitorFootage[incident.kind]
   const videoRef = useRef<HTMLVideoElement>(null)
 
