@@ -22,9 +22,13 @@ npm run dev
 
 启动项目后打开 [选址沙盘](http://localhost:5173/camera-planning/index.html)，也可以直接用浏览器打开 [离线页面](public/camera-planning/index.html)。在模拟校园中对比原位调镜、换位和双机方案，查看建筑遮挡、重叠视野及角度偏差对覆盖率的影响。详见 [分析说明与源文件](camera-planning/README.md)。
 
+### 永联校区的教学楼与内庭
+
+从首页的「3D 楼内选址」进入[永联校区室内模型](http://localhost:5173/yonglian/index.html)。可查看六张建筑效果图、旋转模型、在外廊模拟取景，并下载 Blender 与 GLB 文件。现场尺寸和室内布局有待核实。详见[实拍依据和模型范围](camera-planning/永联内庭/README.md)。
+
 ### 社区小学的室内样例
 
-首页选择「3D 楼内选址」可进入[教室与走廊](http://localhost:5173/building-study/index.html)。用下载的学校和住宅楼模型组合一个演示社区。在室内剖视图中切换两个候选机位，查看走廊覆盖、模拟镜头并导出带标记的图片。详见[模型来源、样例假设与复算方法](camera-planning/楼内样例/README.md)。此样例独立于永联校区，不代表该校的楼内格局与设备配置。
+从永联室内模型底部的「查看通用样例的覆盖分析」进入[教室与走廊](http://localhost:5173/building-study/index.html)。用下载的学校和住宅楼模型组合一个演示社区。在室内剖视图中切换两个候选机位，查看走廊覆盖、模拟镜头并导出带标记的图片。详见[模型来源、样例假设与复算方法](camera-planning/楼内样例/README.md)。此样例独立于永联校区，不代表该校的楼内格局与设备配置。
 
 ## 需求和调研
 

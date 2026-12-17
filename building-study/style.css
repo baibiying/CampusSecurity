@@ -124,3 +124,6 @@ dialog p a{padding:0;border:none;text-decoration:underline}
   #address button{width:100%}
   #address small{display:inline;margin-left:6px}
 }
+@media(max-width:580px){
+  header .actions{display:grid;grid-template-columns:1fr 1fr}
+}

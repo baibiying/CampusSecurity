@@ -5,6 +5,6 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   build: {
-    rolldownOptions: { input: ['index.html', 'monitor/yonglian/index.html', 'building-study/index.html'] },
+    rolldownOptions: { input: ['index.html', 'monitor/yonglian/index.html', 'building-study/index.html', 'yonglian/index.html'] },
   },
 })
